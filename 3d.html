@@ -1,0 +1,2243 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Майнкрафт Песочница 3D</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #0f172a; font-family: 'Inter', system-ui, sans-serif; user-select: none; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+        .crosshair {
+            position: fixed; top: 50%; left: 50%; width: 18px; height: 18px;
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 20;
+        }
+        .crosshair::before, .crosshair::after {
+            content: ''; position: absolute; background: rgba(255,255,255,0.9);
+            box-shadow: 0 0 3px rgba(0,0,0,0.8);
+        }
+        .crosshair::before { top: 8px; left: 0; width: 18px; height: 2px; }
+        .crosshair::after { left: 8px; top: 0; height: 18px; width: 2px; }
+    </style>
+</head>
+<body class="bg-slate-950 text-white">
+
+    <!-- Прицел -->
+    <div class="crosshair"></div>
+
+    <!-- Прогресс ломания блока / поджога TNT -->
+    <div id="mine-ring" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full border-4 border-cyan-400/90 pointer-events-none hidden z-20" style="box-shadow: 0 0 12px rgba(34,211,238,0.6);"></div>
+
+    <!-- Верхний HUD -->
+    <div class="fixed top-3 left-3 z-30 flex flex-col gap-2 pointer-events-none">
+        <div class="bg-slate-900/75 backdrop-blur-md border border-white/10 rounded-xl px-3 py-2 text-xs leading-relaxed shadow-lg">
+            <div><span class="text-cyan-300 font-bold">WASD</span> — ходить • <span class="text-cyan-300 font-bold">Space</span> — прыжок / вырваться</div>
+            <div><span class="text-cyan-300 font-bold">ЛКМ</span> — выстрел паутиной / удар • <span class="text-cyan-300 font-bold">зажать 0.45с</span> — сломать</div>
+            <div><span class="text-cyan-300 font-bold">ПКМ</span> — блок / скрестить • <span class="text-cyan-300 font-bold">зажать на TNT 1с</span> — поджечь</div>
+            <div><span class="text-cyan-300 font-bold">E</span> — взять моба • <span class="text-cyan-300 font-bold">R</span> — перезарядка • <span class="text-cyan-300 font-bold">G</span> — мобы • <span class="text-cyan-300 font-bold">P</span> — миры</div>
+        </div>
+        <div class="flex items-center gap-2">
+            <div class="bg-slate-900/80 backdrop-blur-md border border-cyan-400/30 rounded-xl px-3 py-1.5 text-xs font-bold">
+                Паутина: <span id="ammo-text" class="text-cyan-300">12 / 12</span>
+            </div>
+            <div class="bg-slate-900/80 backdrop-blur-md border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold">
+                Мобов: <span id="mob-count" class="text-amber-300">0</span>
+            </div>
+            <div id="attempts-box" class="bg-slate-900/80 backdrop-blur-md border border-rose-400/40 rounded-xl px-3 py-1.5 text-xs font-bold hidden">
+                Попытки: <span id="attempts-text" class="text-rose-400">❤️❤️❤️</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Кнопки справа сверху -->
+    <div class="fixed top-3 right-3 z-30 flex items-center gap-2">
+        <button type="button" onclick="toggleMpModal(true)" class="bg-cyan-600/85 hover:bg-cyan-500 text-white font-bold text-xs px-3 py-2 rounded-xl border border-cyan-300/30 shadow-lg backdrop-blur-md transition">
+            Мультиплеер <span id="mp-badge" class="ml-1 px-1.5 py-0.5 rounded bg-slate-900/50 text-[10px]">1</span>
+        </button>
+        <button type="button" onclick="toggleWorldModal(true)" class="bg-indigo-600/85 hover:bg-indigo-500 text-white font-bold text-xs px-3 py-2 rounded-xl border border-indigo-300/30 shadow-lg backdrop-blur-md transition">
+            Миры / Арены [P]
+        </button>
+        <button type="button" onclick="toggleSpawnModal(true)" class="bg-emerald-600/85 hover:bg-emerald-500 text-white font-bold text-xs px-3 py-2 rounded-xl border border-emerald-300/30 shadow-lg backdrop-blur-md transition">
+            Мобы [G]
+        </button>
+    </div>
+
+    <!-- HP игрока (для арены) -->
+    <div id="player-hp-box" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 hidden">
+        <div class="bg-slate-900/85 backdrop-blur-md border border-rose-400/40 rounded-xl px-4 py-1.5 flex items-center gap-3 shadow-lg">
+            <span class="text-xs font-extrabold text-rose-300">HP</span>
+            <div class="w-40 h-3 bg-slate-800 rounded-full overflow-hidden">
+                <div id="player-hp-bar" class="h-full bg-gradient-to-r from-rose-500 to-emerald-400 transition-all duration-150" style="width:100%"></div>
+            </div>
+            <span id="player-hp-text" class="text-xs font-bold text-white w-8 text-right">100</span>
+        </div>
+    </div>
+
+    <!-- Тост-уведомления -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/90 border border-cyan-400/40 text-cyan-100 text-xs font-bold px-4 py-2 rounded-xl shadow-xl opacity-0 transition-opacity duration-200 pointer-events-none"></div>
+
+    <!-- Полоска HP Босса сверху (для Мамы Пухляша) -->
+    <div id="boss-hp-box" class="fixed top-4 left-1/2 -translate-x-1/2 z-40 hidden w-[90%] max-w-lg pointer-events-none">
+        <div class="bg-slate-950/90 backdrop-blur-md border border-fuchsia-400/50 rounded-2xl p-2.5 shadow-2xl">
+            <div class="flex items-center justify-between text-xs font-extrabold mb-1 px-1">
+                <span id="boss-hp-name" class="text-fuchsia-200">👑 МАМА ПУХЛЯША</span>
+                <span id="boss-hp-text" class="text-amber-300">1488 / 1488</span>
+            </div>
+            <div class="w-full h-3.5 bg-slate-800 rounded-full overflow-hidden border border-white/10">
+                <div id="boss-hp-bar" class="h-full bg-gradient-to-r from-rose-500 via-fuchsia-500 to-amber-400 transition-all duration-150" style="width:100%"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Хотбар -->
+    <div id="hotbar" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-slate-900/80 backdrop-blur-md border border-white/10 p-2 rounded-2xl shadow-2xl max-w-[96vw] overflow-x-auto"></div>
+
+    <!-- Сенсорное управление (только для телефонов и планшетов) -->
+    <div id="mobile-controls" class="fixed inset-x-0 bottom-20 z-30 hidden justify-between items-end px-4 pointer-events-none select-none">
+        <!-- D-pad движения (слева) -->
+        <div class="grid grid-cols-3 gap-1.5 pointer-events-auto">
+            <div></div>
+            <button type="button" data-key="KeyW" class="mob-btn w-12 h-12 rounded-2xl bg-slate-900/70 border border-white/20 text-white font-bold text-lg backdrop-blur-sm active:bg-cyan-500/70">▲</button>
+            <div></div>
+            <button type="button" data-key="KeyA" class="mob-btn w-12 h-12 rounded-2xl bg-slate-900/70 border border-white/20 text-white font-bold text-lg backdrop-blur-sm active:bg-cyan-500/70">◀</button>
+            <button type="button" data-key="KeyS" class="mob-btn w-12 h-12 rounded-2xl bg-slate-900/70 border border-white/20 text-white font-bold text-lg backdrop-blur-sm active:bg-cyan-500/70">▼</button>
+            <button type="button" data-key="KeyD" class="mob-btn w-12 h-12 rounded-2xl bg-slate-900/70 border border-white/20 text-white font-bold text-lg backdrop-blur-sm active:bg-cyan-500/70">▶</button>
+        </div>
+
+        <!-- Кнопки действий (справа) -->
+        <div class="grid grid-cols-2 gap-1.5 pointer-events-auto">
+            <button type="button" id="mob-act-shoot" class="w-14 h-12 rounded-2xl bg-cyan-600/80 border border-cyan-300/40 text-white font-extrabold text-[11px] backdrop-blur-sm active:scale-95">Выстрел<br>Удар</button>
+            <button type="button" id="mob-act-place" class="w-14 h-12 rounded-2xl bg-emerald-600/80 border border-emerald-300/40 text-white font-extrabold text-[11px] backdrop-blur-sm active:scale-95">Блок<br>ПКМ</button>
+            <button type="button" id="mob-act-grab" class="w-14 h-12 rounded-2xl bg-indigo-600/80 border border-indigo-300/40 text-white font-extrabold text-[11px] backdrop-blur-sm active:scale-95">Взять<br>[E]</button>
+            <button type="button" id="mob-act-reload" class="w-14 h-12 rounded-2xl bg-amber-600/80 border border-amber-300/40 text-white font-extrabold text-[11px] backdrop-blur-sm active:scale-95">Паутина<br>[R]</button>
+            <button type="button" id="mob-act-jump" class="col-span-2 h-11 rounded-2xl bg-slate-800/85 border border-white/25 text-white font-extrabold text-xs backdrop-blur-sm active:bg-cyan-500/70">ПРЫЖОК / ВЫРВАТЬСЯ</button>
+        </div>
+    </div>
+
+    <!-- Стартовый экран -->
+    <div id="start-overlay" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
+        <div class="bg-slate-900/95 border border-white/15 rounded-3xl p-7 max-w-md w-[90%] text-center shadow-2xl">
+            <h1 class="text-2xl font-extrabold text-white mb-2">Майнкрафт Песочница 3D</h1>
+            <p class="text-xs text-slate-300 mb-5">Остров 20×20×10, Арены перестрелки с боссами, Король Тьмы, жидкая паутина, телекинез и скрещивание мобов.</p>
+            <button id="btn-play" type="button" class="w-full py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-400 hover:to-cyan-400 font-extrabold text-sm text-white shadow-lg transition active:scale-95">
+                Играть
+            </button>
+        </div>
+    </div>
+
+    <!-- Меню миров и арен [P] -->
+    <div id="world-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/65 backdrop-blur-sm">
+        <div class="bg-slate-900/95 border border-white/15 rounded-3xl p-6 max-w-md w-[92%] shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-extrabold">Выбор мира и босса [P]</h2>
+                <button type="button" onclick="toggleWorldModal(false)" class="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold">×</button>
+            </div>
+            <div class="space-y-2.5">
+                <button type="button" onclick="enterWorld('island')" class="w-full py-2.5 px-3 rounded-xl bg-emerald-600/35 hover:bg-emerald-600 border border-emerald-400/40 text-xs font-extrabold text-emerald-100 transition">🏝️ Остров-песочница 20×20×10</button>
+                <div class="border-t border-white/10 pt-2.5 space-y-2">
+                    <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Арены перестрелки</div>
+                    <button type="button" onclick="enterWorld('arena', 'anime')" class="w-full py-1.5 px-3 rounded-xl bg-sky-600/30 hover:bg-sky-600 text-xs font-bold text-sky-100 transition">Беловолосый • Лёгкий (110 HP)</button>
+                    <button type="button" onclick="enterWorld('arena', 'hoodie')" class="w-full py-1.5 px-3 rounded-xl bg-amber-600/30 hover:bg-amber-600 text-xs font-bold text-amber-100 transition">Чёрная кепка • Средний (170 HP)</button>
+                    <button type="button" onclick="enterWorld('arena', 'chubby')" class="w-full py-1.5 px-3 rounded-xl bg-rose-600/30 hover:bg-rose-600 text-xs font-bold text-rose-100 transition">Пухляш • Сложный (240 HP)</button>
+                    <button type="button" onclick="enterWorld('big_arena', 'demon')" class="w-full py-2.5 px-3 rounded-xl bg-red-700/70 hover:bg-red-600 border border-red-400/50 text-xs font-extrabold text-red-100 transition shadow-lg">🔥 БОЛЬШАЯ АРЕНА: Король Тьмы (480 HP)</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Меню спавна мобов [G] -->
+    <div id="spawn-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/65 backdrop-blur-sm">
+        <div class="bg-slate-900/95 border border-white/15 rounded-3xl p-6 max-w-2xl w-[94%] shadow-2xl">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-lg font-extrabold">Спавн мобов [G]</h2>
+                <button id="btn-close-spawn" type="button" class="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold">×</button>
+            </div>
+            <div class="mb-4">
+                <div class="text-xs text-slate-400 mb-2">Поведение моба при спавне:</div>
+                <div class="flex gap-2">
+                    <button type="button" data-beh="peaceful" class="beh-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white">Мирный</button>
+                    <button type="button" data-beh="neutral" class="beh-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700">Нейтральный</button>
+                    <button type="button" data-beh="aggressive" class="beh-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700">Агрессивный</button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+                <button type="button" onclick="spawnMobFromUI('chubby')" class="p-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-left transition">
+                    <div class="font-extrabold text-sm text-white">Пухляш в пятнах</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">Сложный босс (240 HP)</div>
+                </button>
+                <button type="button" onclick="spawnMobFromUI('anime')" class="p-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-left transition">
+                    <div class="font-extrabold text-sm text-white">Беловолосый парень</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">Лёгкий босс (110 HP)</div>
+                </button>
+                <button type="button" onclick="spawnMobFromUI('hoodie')" class="p-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-left transition">
+                    <div class="font-extrabold text-sm text-white">Парень в чёрной кепке</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">Средний босс (170 HP)</div>
+                </button>
+                <button type="button" onclick="spawnMobFromUI('demon')" class="p-3 rounded-2xl bg-red-950/75 hover:bg-red-900/75 border border-red-500/40 text-left transition">
+                    <div class="font-extrabold text-sm text-red-200">🔥 Король Тьмы</div>
+                    <div class="text-[11px] text-red-300/80 mt-0.5">Ультра босс (480 HP) • Чёрная рука</div>
+                </button>
+                <button id="btn-spawn-mama" type="button" onclick="spawnMobFromUI('mama_chubby')" class="p-3 rounded-2xl bg-fuchsia-950/80 hover:bg-fuchsia-900/80 border border-fuchsia-400/50 text-left transition">
+                    <div class="font-extrabold text-sm text-fuchsia-200">💃 Мама Пухляша (Девушка)</div>
+                    <div class="text-[11px] text-fuchsia-300/80 mt-0.5">Пятнистое платье • Ближний бой</div>
+                </button>
+                <button id="btn-spawn-mama-planet" type="button" onclick="spawnMobFromUI('mama_chubby', true)" class="p-3 rounded-2xl bg-amber-950/80 hover:bg-amber-900/80 border border-amber-400/50 text-left transition">
+                    <div class="font-extrabold text-sm text-amber-200">🪐 Мама Пухляша (Планета)</div>
+                    <div class="text-[11px] text-amber-300/80 mt-0.5">Гигантская форма • Кольцо</div>
+                </button>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/10">
+                <button type="button" onclick="clearAllMobs()" class="px-3 py-2 rounded-xl bg-rose-600/30 hover:bg-rose-600 text-xs font-bold text-rose-100 transition">Удалить всех мобов</button>
+                <button type="button" onclick="resetIsland()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">Восстановить мир</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Меню ультра-пасхалки (высота 67 блоков) -->
+    <div id="moon-easter-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-md">
+        <div class="bg-gradient-to-b from-indigo-950 to-slate-950 border-2 border-amber-400/60 rounded-3xl p-7 max-w-md w-[92%] text-center shadow-2xl">
+            <div class="text-4xl mb-2">🌕🚀</div>
+            <h2 class="text-2xl font-extrabold text-amber-300 mb-2">СЕКРЕТНАЯ ПАСХАЛКА!</h2>
+            <p class="text-xs text-slate-200 mb-5 leading-relaxed">Вы построились на высоту <b>67 блоков</b> и достигли орбиты! Отправиться на <b>Луну 20×20</b>, чтобы сразиться с гигантским боссом <b>Мама Пухляша (1488 HP)</b>?</p>
+            <div class="flex gap-2">
+                <button type="button" onclick="closeMoonModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">Позже</button>
+                <button type="button" onclick="enterWorld('moon', 'mama_chubby')" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-fuchsia-600 hover:from-amber-400 hover:to-fuchsia-500 text-xs font-extrabold text-white shadow-lg transition">На Луну! 🌕</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Меню мультиплеера по ссылке -->
+    <div id="mp-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm">
+        <div class="bg-slate-900/95 border border-cyan-400/40 rounded-3xl p-6 max-w-md w-[92%] shadow-2xl">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-lg font-extrabold text-cyan-200">🌐 Код комнаты и сайт</h2>
+                <button type="button" onclick="toggleMpModal(false)" class="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold">×</button>
+            </div>
+            <p class="text-xs text-slate-300 mb-3">Нажми на кнопку ниже, чтобы мгновенно создать код комнаты и скопировать его одним кликом.</p>
+            <button type="button" onclick="hostMultiplayerRoom()" class="w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-extrabold text-white mb-3 transition">Создать и получить код комнаты</button>
+            <div id="mp-link-box" class="hidden mb-3">
+                <div class="text-[11px] text-slate-400 mb-1">Нажми на код, чтобы скопировать:</div>
+                <div class="flex gap-2">
+                    <input id="mp-share-link" type="text" readonly onclick="copyMpLink()" class="flex-1 bg-slate-950 border border-cyan-400/40 rounded-xl px-2.5 py-2 text-xs font-mono font-bold text-cyan-200 outline-none cursor-pointer">
+                    <button type="button" onclick="copyMpLink()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold">Копировать</button>
+                </div>
+            </div>
+            <div class="border-t border-white/10 pt-3 flex gap-2">
+                <input id="mp-join-id" type="text" placeholder="Вставь код комнаты друга..." class="flex-1 bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none">
+                <button type="button" onclick="joinMultiplayerRoom()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-extrabold">Войти</button>
+            </div>
+            <div class="border-t border-white/10 pt-3 mt-3">
+                <button type="button" onclick="downloadGameSite()" class="w-full py-2.5 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-xs font-extrabold text-white transition">📥 Скачать index.html (чтобы сделать сайт)</button>
+                <div class="text-[10px] text-slate-400 mt-1.5 leading-relaxed">
+                    Загрузи скачанный <b>index.html</b> на <b>app.netlify.com/drop</b> или <b>GitHub Pages</b> — и получишь настоящую ссылку, чтобы играть с друзьями!
+                </div>
+            </div>
+            <div id="mp-status" class="text-[11px] text-amber-300 mt-3 font-bold">Статус: Одиночная игра</div>
+        </div>
+    </div>
+
+    <script>
+        // ===== 1. ЗВУКИ (Web Audio) =====
+        const SoundFX = {
+            ctx: null,
+            ensure() { if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)(); },
+            beep(freq, dur = 0.08, type = 'sine', vol = 0.08) {
+                try {
+                    this.ensure();
+                    const o = this.ctx.createOscillator();
+                    const g = this.ctx.createGain();
+                    o.type = type; o.frequency.value = freq;
+                    g.gain.setValueAtTime(vol, this.ctx.currentTime);
+                    g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
+                    o.connect(g); g.connect(this.ctx.destination);
+                    o.start(); o.stop(this.ctx.currentTime + dur);
+                } catch (e) {}
+            },
+            shootWeb() { this.beep(520, 0.09, 'sawtooth', 0.05); },
+            hit() { this.beep(170, 0.1, 'square', 0.07); },
+            spawnBaby() { this.beep(660, 0.14, 'triangle', 0.08); },
+            boom() { this.beep(90, 0.35, 'sawtooth', 0.16); }
+        };
+
+        // ===== 2. СЦЕНА, КАМЕРА И РЕНДЕРЕР =====
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.Fog(0x87ceeb, 28, 70);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 150);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x475569, 0.9));
+        const sun = new THREE.DirectionalLight(0xfffbeb, 0.9);
+        sun.position.set(18, 28, 16);
+        scene.add(sun);
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ===== 3. БЛОКИ И ТЕКСТУРЫ =====
+        const BLOCK_TYPES = [
+            { id: 'grass', name: 'Трава', color: '#4ade80' },
+            { id: 'dirt', name: 'Земля', color: '#92400e' },
+            { id: 'stone', name: 'Камень', color: '#94a3b8' },
+            { id: 'planks', name: 'Доски', color: '#d97706' },
+            { id: 'bricks', name: 'Кирпич', color: '#b91c1c' },
+            { id: 'glass', name: 'Стекло', color: '#bae6fd' },
+            { id: 'sand', name: 'Песок', color: '#fde047' },
+            { id: 'gold', name: 'Золото', color: '#facc15' },
+            { id: 'diamond', name: 'Алмаз', color: '#22d3ee' },
+            { id: 'glowstone', name: 'Свет', color: '#fef08a' },
+            { id: 'tnt', name: 'TNT', color: '#ef4444' }
+        ];
+        let selectedBlockIdx = 0;
+
+        function makeBlockMaterial(type) {
+            const c = document.createElement('canvas');
+            c.width = 16; c.height = 16;
+            const ctx = c.getContext('2d');
+            const info = BLOCK_TYPES.find(b => b.id === type) || { color: '#94a3b8' };
+            ctx.fillStyle = info.color;
+            ctx.fillRect(0, 0, 16, 16);
+            if (type === 'bedrock') { ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, 16, 16); }
+            for (let i = 0; i < 28; i++) {
+                ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.14)';
+                ctx.fillRect(Math.floor(Math.random()*16), Math.floor(Math.random()*16), 2, 2);
+            }
+            if (type === 'tnt') {
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 6, 16, 4);
+                ctx.fillStyle = '#111827'; ctx.fillRect(2, 7, 12, 2);
+            }
+            const tex = new THREE.CanvasTexture(c);
+            tex.magFilter = THREE.NearestFilter;
+            return new THREE.MeshLambertMaterial({
+                map: tex,
+                transparent: type === 'glass',
+                opacity: type === 'glass' ? 0.58 : 1.0
+            });
+        }
+        const blockMats = {};
+        BLOCK_TYPES.forEach(b => blockMats[b.id] = makeBlockMaterial(b.id));
+        blockMats.bedrock = makeBlockMaterial('bedrock');
+        blockMats.moon = makeBlockMaterial('stone');
+        blockMats.moon.color = new THREE.Color(0xcbd5e1);
+        const blockGeo = new THREE.BoxGeometry(1, 1, 1);
+
+        const worldBlocks = new Map();
+        const blockMeshes = [];
+        const bKey = (x, y, z) => `${Math.round(x)},${Math.round(y)},${Math.round(z)}`;
+
+        function addBlock(x, y, z, type) {
+            const rx = Math.round(x), ry = Math.round(y), rz = Math.round(z);
+            const k = bKey(rx, ry, rz);
+            if (worldBlocks.has(k)) return;
+            const mesh = new THREE.Mesh(blockGeo, blockMats[type] || blockMats.stone);
+            mesh.position.set(rx, ry, rz);
+            mesh.userData = { isBlock: true, x: rx, y: ry, z: rz, type };
+            scene.add(mesh);
+            worldBlocks.set(k, { mesh, type });
+            blockMeshes.push(mesh);
+        }
+
+        function removeBlock(x, y, z) {
+            const k = bKey(x, y, z);
+            const entry = worldBlocks.get(k);
+            if (!entry || entry.type === 'bedrock') return;
+            scene.remove(entry.mesh);
+            worldBlocks.delete(k);
+            const idx = blockMeshes.indexOf(entry.mesh);
+            if (idx >= 0) blockMeshes.splice(idx, 1);
+        }
+
+        function hasSolidBlock(x, y, z) {
+            return worldBlocks.has(bKey(x, y, z));
+        }
+
+        // ===== 4. МИРЫ: ОСТРОВ, МАЛАЯ АРЕНА И БОЛЬШАЯ АРЕНА =====
+        let currentWorld = 'island';
+        const arenaPickups = [];
+
+        function clearArenaPickups() {
+            while (arenaPickups.length > 0) {
+                const p = arenaPickups.pop();
+                scene.remove(p.mesh);
+            }
+        }
+
+        function spawnArenaPickup(type, x, z) {
+            const color = type === 'heal' ? 0x22c55e : 0x38bdf8;
+            const g = new THREE.Group();
+            const core = new THREE.Mesh(
+                type === 'heal' ? new THREE.BoxGeometry(0.65, 0.65, 0.65) : new THREE.OctahedronGeometry(0.45),
+                new THREE.MeshBasicMaterial({ color })
+            );
+            const ring = new THREE.Mesh(
+                new THREE.RingGeometry(0.55, 0.72, 20),
+                new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+            );
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.y = -0.35;
+            g.add(core, ring);
+            g.position.set(x, 1.1, z);
+            scene.add(g);
+            arenaPickups.push({ type, x, z, mesh: g, active: true, respawnTimer: 0 });
+        }
+
+        function clearWorldBlocks() {
+            for (const [, entry] of worldBlocks) scene.remove(entry.mesh);
+            worldBlocks.clear();
+            blockMeshes.length = 0;
+            clearArenaPickups();
+        }
+
+        function generateIsland() {
+            clearWorldBlocks();
+            for (let x = -10; x <= 9; x++) {
+                for (let z = -10; z <= 9; z++) {
+                    for (let y = -9; y <= 0; y++) {
+                        let type = 'stone';
+                        if (y === -9) type = 'bedrock';
+                        else if (y >= -3 && y <= -1) type = 'dirt';
+                        else if (y === 0) type = 'grass';
+                        addBlock(x, y, z, type);
+                    }
+                }
+            }
+            addBlock(-7, 1, -7, 'planks'); addBlock(-6, 1, -7, 'planks');
+            addBlock(-7, 2, -7, 'glass'); addBlock(-6, 2, -7, 'glowstone');
+            addBlock(6, 1, 6, 'gold'); addBlock(7, 1, 6, 'diamond');
+            addBlock(6, 1, 7, 'bricks'); addBlock(0, 1, -5, 'tnt');
+        }
+
+        function generateArena() {
+            clearWorldBlocks();
+            for (let x = -8; x <= 7; x++) {
+                for (let z = -8; z <= 7; z++) {
+                    addBlock(x, -1, z, 'bedrock');
+                    const isBorder = x === -8 || x === 7 || z === -8 || z === 7;
+                    addBlock(x, 0, z, isBorder ? 'gold' : ((x + z) % 2 === 0 ? 'stone' : 'planks'));
+                }
+            }
+            for (let x = -8; x <= 7; x++) {
+                for (let y = 1; y <= 3; y++) {
+                    addBlock(x, y, -8, y === 3 ? 'glowstone' : 'bedrock');
+                    addBlock(x, y, 7, y === 3 ? 'glowstone' : 'bedrock');
+                }
+            }
+            for (let z = -7; z <= 6; z++) {
+                for (let y = 1; y <= 3; y++) {
+                    addBlock(-8, y, z, y === 3 ? 'glowstone' : 'bedrock');
+                    addBlock(7, y, z, y === 3 ? 'glowstone' : 'bedrock');
+                }
+            }
+            [[-3,1,-2],[-3,2,-2],[2,1,-2],[2,2,-2],[-3,1,2],[-3,2,2],[2,1,2],[2,2,2],[-1,1,0],[0,1,0]].forEach(([x,y,z]) => addBlock(x,y,z,'bricks'));
+            addBlock(0, 1, -4, 'tnt');
+            addBlock(-4, 1, 0, 'tnt');
+        }
+
+        function generateBigArena() {
+            clearWorldBlocks();
+            for (let x = -14; x <= 13; x++) {
+                for (let z = -14; z <= 13; z++) {
+                    addBlock(x, -1, z, 'bedrock');
+                    const isBorder = x === -14 || x === 13 || z === -14 || z === 13;
+                    addBlock(x, 0, z, isBorder ? 'bricks' : ((x + z) % 2 === 0 ? 'stone' : 'bedrock'));
+                }
+            }
+            for (let x = -14; x <= 13; x++) {
+                for (let y = 1; y <= 4; y++) {
+                    addBlock(x, y, -14, y === 4 ? 'glowstone' : 'bedrock');
+                    addBlock(x, y, 13, y === 4 ? 'glowstone' : 'bedrock');
+                }
+            }
+            for (let z = -13; z <= 12; z++) {
+                for (let y = 1; y <= 4; y++) {
+                    addBlock(-14, y, z, y === 4 ? 'glowstone' : 'bedrock');
+                    addBlock(13, y, z, y === 4 ? 'glowstone' : 'bedrock');
+                }
+            }
+            [[-6,1,-6],[-6,2,-6],[5,1,-6],[5,2,-6],[-6,1,5],[-6,2,5],[5,1,5],[5,2,5],[0,1,0],[0,2,0]].forEach(([x,y,z]) => addBlock(x,y,z,'bricks'));
+            spawnArenaPickup('heal', -9, -9);
+            spawnArenaPickup('heal', 8, 8);
+            spawnArenaPickup('speed', 8, -9);
+            spawnArenaPickup('speed', -9, 8);
+        }
+
+        // Генерация Луны 20×20 (секретная пасхалка)
+        let moonDecorGroup = null;
+        function generateMoon() {
+            clearWorldBlocks();
+            scene.background = new THREE.Color(0x020617);
+            scene.fog = new THREE.Fog(0x020617, 45, 130);
+
+            for (let x = -10; x <= 9; x++) {
+                for (let z = -10; z <= 9; z++) {
+                    addBlock(x, -1, z, 'bedrock');
+                    const isCrater = (x === -4 && z === -3) || (x === 3 && z === 4) || (x === 5 && z === -5);
+                    if (!isCrater) addBlock(x, 0, z, 'moon');
+                }
+            }
+            if (moonDecorGroup) scene.remove(moonDecorGroup);
+            moonDecorGroup = new THREE.Group();
+            // Огромная планета Земля / Луна на фоне космоса
+            const planet = new THREE.Mesh(
+                new THREE.SphereGeometry(14, 24, 24),
+                new THREE.MeshLambertMaterial({ color: 0x2563eb, emissive: 0x0f172a })
+            );
+            planet.position.set(22, 18, -42);
+            moonDecorGroup.add(planet);
+            // Звёзды
+            for (let i = 0; i < 140; i++) {
+                const star = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 0.35), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+                star.position.set((Math.random() - 0.5) * 140, 12 + Math.random() * 55, (Math.random() - 0.5) * 140);
+                moonDecorGroup.add(star);
+            }
+            scene.add(moonDecorGroup);
+        }
+
+        // Атаки Мамы Пухляша (лазер с красным кругом и жировые метеориты)
+        const mamaAttacks = [];
+        function clearMamaAttacks() {
+            while (mamaAttacks.length > 0) {
+                const a = mamaAttacks.pop();
+                scene.remove(a.mesh);
+                if (a.beam) scene.remove(a.beam);
+            }
+        }
+        function spawnMamaLaserAttack(mob, targetPos) {
+            const ring = new THREE.Mesh(
+                new THREE.RingGeometry(1.1, 1.8, 28),
+                new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+            );
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.set(targetPos.x, 0.56, targetPos.z);
+            scene.add(ring);
+            mamaAttacks.push({ type: 'laser', mesh: ring, target: targetPos.clone(), warnTimer: 1.35, activeTimer: 0.65, beam: null, mob, hitPlayer: false });
+        }
+        function spawnFatMeteor(targetPos) {
+            const meteor = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(1.05, 0),
+                new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+            );
+            meteor.position.set(targetPos.x + (Math.random() - 0.5) * 3, 24, targetPos.z + (Math.random() - 0.5) * 3);
+            scene.add(meteor);
+            mamaAttacks.push({ type: 'meteor', mesh: meteor, target: new THREE.Vector3(targetPos.x, 0.56, targetPos.z), speed: 16 });
+        }
+
+        // ===== 5. РУКА-ПАЛОЧКА И ЖИДКАЯ ПАУТИНА =====
+        function createStickHand(sleeveColor = null, skinColor = 0xf1c27d) {
+            const g = new THREE.Group();
+            const skinMat = new THREE.MeshLambertMaterial({ color: skinColor });
+            const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.064, 0.62, 12), skinMat);
+            stick.rotation.x = Math.PI / 2;
+            g.add(stick);
+
+            const tip = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 12), skinMat);
+            tip.position.z = -0.31;
+            g.add(tip);
+
+            const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.04, 10), new THREE.MeshBasicMaterial({ color: sleeveColor ? 0x38bdf8 : 0x67e8f9 }));
+            emitter.rotation.x = Math.PI / 2;
+            emitter.position.z = -0.34;
+            g.add(emitter);
+
+            if (sleeveColor) {
+                const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.088, 0.36, 12), new THREE.MeshLambertMaterial({ color: sleeveColor }));
+                sleeve.rotation.x = Math.PI / 2;
+                sleeve.position.z = 0.17;
+                g.add(sleeve);
+            }
+            return g;
+        }
+
+        // Удлинённая центральная 3-я рука
+        const thirdHand = createStickHand(null, 0xf1c27d);
+        thirdHand.scale.set(1.0, 1.0, 1.42);
+        thirdHand.position.set(0, -0.34, -0.68);
+        camera.add(thirdHand);
+
+        // Две руки в синих рукавах при захвате моба
+        const grabHandsGroup = new THREE.Group();
+        const leftBlueHand = createStickHand(0x2563eb);
+        leftBlueHand.position.set(-0.36, -0.36, -0.62);
+        const rightBlueHand = createStickHand(0x2563eb);
+        rightBlueHand.position.set(0.36, -0.36, -0.62);
+        grabHandsGroup.add(leftBlueHand, rightBlueHand);
+        grabHandsGroup.visible = false;
+        camera.add(grabHandsGroup);
+        scene.add(camera);
+
+        let webAmmo = 12;
+        const MAX_WEB_AMMO = 12;
+        let isReloading = false;
+        const webProjectiles = [];
+        const liquidWebEffects = [];
+        const primedTNTs = [];
+
+        function updateAmmoHUD() {
+            document.getElementById('ammo-text').textContent = isReloading ? 'Перезарядка...' : `${webAmmo} / ${MAX_WEB_AMMO}`;
+        }
+
+        function reloadWebShooter() {
+            if (isReloading || webAmmo === MAX_WEB_AMMO) return;
+            isReloading = true;
+            updateAmmoHUD();
+            showToast('Перезарядка жидкой паутины...');
+            setTimeout(() => {
+                webAmmo = MAX_WEB_AMMO;
+                isReloading = false;
+                updateAmmoHUD();
+            }, 900);
+        }
+
+        function shootLiquidWeb() {
+            if (isReloading) return;
+            if (webAmmo <= 0) { reloadWebShooter(); return; }
+            webAmmo--;
+            updateAmmoHUD();
+            SoundFX.shootWeb();
+
+            const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+            const origin = camera.position.clone().addScaledVector(dir, 0.9);
+            const g = new THREE.Group();
+            const core = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+            const trail = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.085, 0.6, 8), new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.85 }));
+            trail.rotation.x = Math.PI / 2; trail.position.z = 0.28;
+            g.add(core, trail);
+            g.position.copy(origin);
+            g.lookAt(origin.clone().add(dir));
+            scene.add(g);
+
+            webProjectiles.push({ mesh: g, vel: dir.multiplyScalar(28), life: 2.5, fromMob: false, damage: 15, leavesPuddle: false });
+        }
+
+        function shootMobLiquidWeb(mob, angleOffset = 0) {
+            SoundFX.shootWeb();
+            const muzzleWorld = new THREE.Vector3(0, 0.95, 0.55);
+            mob.group.localToWorld(muzzleWorld);
+
+            const isDemon = mob.typeId === 'demon';
+            const projSpeed = isDemon ? 23 : 20;
+            const toPlayer = new THREE.Vector3().subVectors(
+                new THREE.Vector3(player.pos.x, player.pos.y + 1.0, player.pos.z),
+                muzzleWorld
+            );
+            const flightTime = Math.min(1.2, toPlayer.length() / projSpeed);
+            const leadPos = new THREE.Vector3(
+                player.pos.x + player.vel.x * flightTime,
+                player.pos.y + 1.0 + player.vel.y * flightTime * 0.25,
+                player.pos.z + player.vel.z * flightTime
+            );
+            const dir = leadPos.sub(muzzleWorld).normalize();
+            if (angleOffset !== 0) dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), angleOffset);
+
+            const g = new THREE.Group();
+            const core = new THREE.Mesh(new THREE.SphereGeometry(isDemon ? 0.14 : 0.11, 10, 10), new THREE.MeshBasicMaterial({ color: isDemon ? 0x111111 : 0xffe4e6 }));
+            const trail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, isDemon ? 0.11 : 0.09, 0.65, 8), new THREE.MeshBasicMaterial({ color: isDemon ? 0xdc2626 : 0xf43f5e, transparent: true, opacity: 0.85 }));
+            trail.rotation.x = Math.PI / 2; trail.position.z = 0.32;
+            g.add(core, trail);
+            g.position.copy(muzzleWorld);
+            g.lookAt(muzzleWorld.clone().add(dir));
+            scene.add(g);
+
+            webProjectiles.push({ mesh: g, vel: dir.multiplyScalar(projSpeed), life: 3.0, fromMob: true, damage: mob.attackDamage || 8, leavesPuddle: isDemon });
+        }
+
+        function createLiquidWebEffect(worldPos, normal, targetMob = null, isPuddle = false) {
+            for (const eff of liquidWebEffects) {
+                if (targetMob && eff.mob === targetMob) { eff.age = 0; return; }
+                if (!targetMob && !eff.mob && eff.mesh.position.distanceTo(worldPos) < 0.75) { eff.age = 0; return; }
+            }
+            const g = new THREE.Group();
+            const mat = new THREE.MeshBasicMaterial({
+                color: isPuddle ? 0xef4444 : 0xf8fafc,
+                transparent: true,
+                opacity: isPuddle ? 0.72 : 0.88
+            });
+            const blot = new THREE.Mesh(new THREE.CircleGeometry(isPuddle ? 1.15 : (targetMob ? 0.32 : 0.38), 16), mat);
+            g.add(blot);
+            const drip = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.07, 0.36, 8), mat);
+            drip.position.set(0, -0.22, 0.01);
+            g.add(drip);
+
+            if (targetMob) {
+                const local = worldPos.clone();
+                targetMob.group.worldToLocal(local);
+                g.position.copy(local);
+                g.position.y = Math.max(0.55, Math.min(1.4, g.position.y));
+                g.position.z = 0.36;
+                targetMob.group.add(g);
+                liquidWebEffects.push({ mesh: g, mat, mob: targetMob, isWall: true, isPuddle: false, age: 0, maxAge: 5.5, baseY: g.position.y });
+            } else {
+                const isFloor = Math.abs(normal.y) > 0.7 || isPuddle;
+                g.position.copy(worldPos).addScaledVector(normal, 0.04);
+                if (isPuddle) g.position.y = Math.max(0.54, g.position.y);
+                if (isFloor) {
+                    g.rotation.x = -Math.PI / 2;
+                    drip.visible = false;
+                } else {
+                    g.lookAt(worldPos.clone().add(normal));
+                }
+                scene.add(g);
+                liquidWebEffects.push({ mesh: g, mat, mob: null, isWall: !isFloor, isPuddle, age: 0, maxAge: isPuddle ? 8.5 : 6.0, baseY: g.position.y });
+            }
+        }
+
+        // ===== 6. МОБЫ И БОССЫ =====
+        const mobs = [];
+        let spawnBehavior = 'peaceful';
+        let grabbedMob = null;
+        let mamaUnlocked = false;
+
+        const MOB_NAMES = {
+            chubby: 'Пухляш в пятнах',
+            anime: 'Беловолосый парень',
+            hoodie: 'Парень в чёрной кепке',
+            demon: 'Король Тьмы',
+            mama_chubby: 'МАМА ПУХЛЯША'
+        };
+
+        const BOSS_CONFIG = {
+            anime:       { label: 'Лёгкий',      hp: 110,  damage: 7,  speed: 1.05 },
+            hoodie:      { label: 'Средний',     hp: 170,  damage: 11, speed: 1.2  },
+            chubby:      { label: 'Сложный',     hp: 240,  damage: 16, speed: 1.3  },
+            demon:       { label: 'Ультра босс', hp: 480,  damage: 20, speed: 1.55 },
+            mama_chubby: { label: 'КОСМО-БОСС',  hp: 1488, damage: 22, speed: 0.8  }
+        };
+
+        function makeMobCanvasTex(drawFn) {
+            const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+            drawFn(c.getContext('2d'));
+            const t = new THREE.CanvasTexture(c);
+            t.magFilter = THREE.NearestFilter;
+            return t;
+        }
+
+        const MOB_TEXTURES = {
+            chubbyFace: makeMobCanvasTex(ctx => {
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, 64, 64);
+                ctx.fillStyle = '#111827';
+                ctx.beginPath(); ctx.arc(23, 24, 6, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(41, 24, 6, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.arc(24, 23, 3, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(40, 23, 3, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.ellipse(32, 43, 4, 6, 0, 0, Math.PI * 2); ctx.fill();
+            }),
+            chubbyShirt: makeMobCanvasTex(ctx => {
+                ctx.fillStyle = '#f1f5f9'; ctx.fillRect(0, 0, 64, 64);
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(8, 12, 16, 22); ctx.fillRect(14, 26, 12, 24);
+                ctx.fillRect(42, 18, 12, 18); ctx.fillRect(26, 8, 8, 10);
+            }),
+            animeFace: makeMobCanvasTex(ctx => {
+                ctx.fillStyle = '#f3d2b3'; ctx.fillRect(0, 0, 64, 64);
+                ctx.fillStyle = '#e11d48';
+                ctx.beginPath(); ctx.arc(21, 30, 8, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(43, 30, 8, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#fbcfe8';
+                ctx.fillRect(19, 28, 4, 4); ctx.fillRect(41, 28, 4, 4);
+                ctx.strokeStyle = '#3f2e21'; ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.arc(32, 42, 6, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+            }),
+            animeShirt: makeMobCanvasTex(ctx => {
+                ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, 64, 64);
+                ctx.fillStyle = '#0f172a'; ctx.fillRect(14, 4, 36, 6);
+                ctx.fillRect(26, 10, 12, 14); ctx.fillRect(24, 18, 4, 16); ctx.fillRect(36, 18, 4, 16);
+            }),
+            hoodieFace: makeMobCanvasTex(ctx => {
+                ctx.fillStyle = '#fde047'; ctx.fillRect(0, 0, 64, 64);
+                ctx.fillStyle = '#111827'; ctx.fillRect(20, 22, 5, 10); ctx.fillRect(39, 22, 5, 10);
+                ctx.fillRect(22, 45, 20, 4);
+            }),
+            demonFace: makeMobCanvasTex(ctx => {
+                ctx.fillStyle = '#09090b'; ctx.fillRect(0, 0, 64, 64);
+                ctx.fillStyle = '#dc2626';
+                ctx.beginPath(); ctx.arc(21, 26, 7, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(43, 26, 7, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 4;
+                ctx.beginPath(); ctx.arc(32, 36, 15, 0.25 * Math.PI, 0.75 * Math.PI); ctx.stroke();
+            }),
+            demonSuit: makeMobCanvasTex(ctx => {
+                ctx.fillStyle = '#18181b'; ctx.fillRect(0, 0, 64, 64);
+                ctx.fillStyle = '#3f3f46'; ctx.fillRect(22, 0, 20, 18);
+                ctx.fillStyle = '#09090b'; ctx.fillRect(29, 0, 6, 36);
+                ctx.fillStyle = '#e4e4e7';
+                ctx.fillRect(31, 42, 2, 2); ctx.fillRect(31, 50, 2, 2); ctx.fillRect(31, 58, 2, 2);
+            }),
+            mamaPrettyFace: makeMobCanvasTex(ctx => {
+                ctx.fillStyle = '#fde2d2'; ctx.fillRect(0, 0, 64, 64);
+                // Румянец
+                ctx.fillStyle = 'rgba(244, 114, 182, 0.35)';
+                ctx.beginPath(); ctx.ellipse(15, 38, 7, 4, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.ellipse(49, 38, 7, 4, 0, 0, Math.PI * 2); ctx.fill();
+                // Выразительные глаза с ресницами и бликами
+                ctx.fillStyle = '#0f172a';
+                ctx.beginPath(); ctx.arc(21, 28, 7, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(43, 28, 7, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#db2777';
+                ctx.beginPath(); ctx.arc(21, 30, 4.5, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(43, 30, 4.5, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.arc(19, 26, 2.2, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(41, 26, 2.2, 0, Math.PI * 2); ctx.fill();
+                // Реснички
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(13, 21, 14, 2.5); ctx.fillRect(37, 21, 14, 2.5);
+                // Улыбка
+                ctx.fillStyle = '#e11d48';
+                ctx.beginPath(); ctx.ellipse(32, 44, 5, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+            })
+        };
+
+        function buildMobMesh(typeId, isBaby, isBoss = false) {
+            const root = new THREE.Group();
+            const isMamaHuman = (typeId === 'mama_chubby' && !isBoss);
+            const scale = (typeId === 'mama_chubby' && isBoss) ? 3.2 : (isBaby ? 0.56 : 1.0);
+            root.scale.setScalar(scale);
+
+            // Женственная миниатюрная форма Мамы Пухляша (при спавне в обычном мире)
+            if (isMamaHuman) {
+                const skinMat = new THREE.MeshLambertMaterial({ color: 0xfde2d2 });
+                const dressMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.chubbyShirt });
+                const dressTrimMat = new THREE.MeshLambertMaterial({ color: 0xfbcfe8 });
+                const hairMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+                const bootMat = new THREE.MeshLambertMaterial({ color: 0x1e1b4b });
+                const faceMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.mamaPrettyFace });
+
+                // Стройные ножки и сапожки
+                const leftLeg = new THREE.Group();
+                leftLeg.position.set(-0.15, 0.62, 0);
+                const lThigh = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.08, 0.62, 12), skinMat);
+                lThigh.position.y = -0.31;
+                const lBoot = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.095, 0.24, 12), bootMat);
+                lBoot.position.y = -0.5;
+                leftLeg.add(lThigh, lBoot);
+
+                const rightLeg = new THREE.Group();
+                rightLeg.position.set(0.15, 0.62, 0);
+                const rThigh = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.08, 0.62, 12), skinMat);
+                rThigh.position.y = -0.31;
+                const rBoot = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.095, 0.24, 12), bootMat);
+                rBoot.position.y = -0.5;
+                rightLeg.add(rThigh, rBoot);
+
+                // Юбка (плавные бёдра)
+                const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.36, 0.38, 16), dressMat);
+                skirt.position.y = 0.66;
+                const skirtTrim = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.02, 8, 20), dressTrimMat);
+                skirtTrim.rotation.x = Math.PI / 2;
+                skirtTrim.position.y = 0.48;
+
+                // Тонкая талия и верх платья
+                const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.17, 0.24, 14), dressMat);
+                waist.position.y = 0.94;
+                const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.19, 0.28, 14), dressMat);
+                chest.position.y = 1.18;
+                const bust = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 12), dressMat);
+                bust.scale.set(1.35, 0.9, 0.85);
+                bust.position.set(0, 1.16, 0.11);
+
+                // Аккуратные ручки
+                const leftArm = new THREE.Group();
+                leftArm.position.set(-0.27, 1.24, 0);
+                const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.052, 0.56, 10), skinMat);
+                lArmMesh.position.y = -0.26;
+                leftArm.add(lArmMesh);
+
+                const rightArm = new THREE.Group();
+                rightArm.position.set(0.27, 1.24, 0);
+                const rArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.052, 0.56, 10), skinMat);
+                rArmMesh.position.y = -0.26;
+                rightArm.add(rArmMesh);
+
+                // Шея и голова с выразительным лицом
+                const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.14, 10), skinMat);
+                neck.position.y = 1.36;
+                const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.38), [skinMat, skinMat, skinMat, skinMat, faceMat, skinMat]);
+                head.position.y = 1.62;
+
+                // Длинные пышные волосы с чёлкой
+                const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.18, 0.44), hairMat);
+                hairTop.position.y = 1.82;
+                const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.05, 0.18), hairMat);
+                hairBack.position.set(0, 1.35, -0.2);
+                const hairLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.85, 0.28), hairMat);
+                hairLeft.position.set(-0.25, 1.46, -0.02);
+                const hairRight = hairLeft.clone();
+                hairRight.position.x = 0.25;
+                const bow = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.08), dressTrimMat);
+                bow.position.set(0, 1.92, 0.12);
+
+                const hitBox = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.0, 0.7), new THREE.MeshBasicMaterial({ visible: false }));
+                hitBox.position.y = 1.0;
+
+                root.add(leftLeg, rightLeg, skirt, skirtTrim, waist, chest, bust, leftArm, rightArm, neck, head, hairTop, hairBack, hairLeft, hairRight, bow, hitBox);
+                return { root, hitBox, leftLeg, rightLeg, leftArm, rightArm, scale, auraRing: null };
+            }
+
+            let skinCol = 0xffffff, bodyCol = 0xffffff, legCol = 0x1e293b, hairCol = 0x78350f;
+            let bodyW = 0.78, bodyD = 0.44;
+            let faceMat = null, shirtMat = null;
+
+            if (typeId === 'chubby' || typeId === 'mama_chubby') {
+                skinCol = 0xf8fafc; bodyCol = 0xf1f5f9; legCol = 0x09090b; hairCol = 0x78350f;
+                bodyW = typeId === 'mama_chubby' ? 1.22 : 1.02;
+                bodyD = typeId === 'mama_chubby' ? 0.82 : 0.62;
+                faceMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.chubbyFace });
+                shirtMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.chubbyShirt });
+            } else if (typeId === 'anime') {
+                skinCol = 0xf3d2b3; bodyCol = 0xe2e8f0; legCol = 0xcbd5e1; hairCol = 0xf1f5f9;
+                faceMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.animeFace });
+                shirtMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.animeShirt });
+            } else if (typeId === 'hoodie') {
+                skinCol = 0xfde047; bodyCol = 0x18181b; legCol = 0x06b6d4; hairCol = 0x09090b;
+                faceMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.hoodieFace });
+            } else if (typeId === 'demon') {
+                skinCol = 0x09090b; bodyCol = 0x18181b; legCol = 0x111827; hairCol = 0xef4444;
+                faceMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.demonFace });
+                shirtMat = new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.demonSuit });
+            }
+
+            const skinMat = new THREE.MeshLambertMaterial({ color: skinCol });
+            const legMat = new THREE.MeshLambertMaterial({ color: legCol });
+            const bodySideMat = new THREE.MeshLambertMaterial({ color: bodyCol });
+            const hairMat = new THREE.MeshLambertMaterial({ color: hairCol });
+
+            const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.56, 0.26), legMat);
+            leftLeg.position.set(-0.18, 0.28, 0);
+            const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.56, 0.26), legMat);
+            rightLeg.position.set(0.18, 0.28, 0);
+
+            const bodyMats = shirtMat ? [bodySideMat, bodySideMat, bodySideMat, bodySideMat, shirtMat, bodySideMat] : bodySideMat;
+            let body;
+            if (typeId === 'mama_chubby') {
+                // Торс-планета с орбитальным кольцом
+                body = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.76, 24, 24),
+                    new THREE.MeshLambertMaterial({ map: MOB_TEXTURES.chubbyShirt })
+                );
+                body.position.y = 1.02;
+                const planetRing = new THREE.Mesh(
+                    new THREE.RingGeometry(0.95, 1.28, 32),
+                    new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+                );
+                planetRing.rotation.x = Math.PI / 2 - 0.25;
+                body.add(planetRing);
+            } else {
+                body = new THREE.Mesh(new THREE.BoxGeometry(bodyW, 0.72, bodyD), bodyMats);
+                body.position.y = 0.92;
+            }
+
+            const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.64, 0.24), bodySideMat);
+            leftArm.position.set(-bodyW / 2 - 0.13, 0.95, 0);
+            const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.64, 0.24), bodySideMat);
+            rightArm.position.set(bodyW / 2 + 0.13, 0.95, 0);
+
+            const headMats = faceMat ? [skinMat, skinMat, skinMat, skinMat, faceMat, skinMat] : skinMat;
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.52), headMats);
+            head.position.y = typeId === 'mama_chubby' ? 1.98 : 1.56;
+
+            const hair = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.58), hairMat);
+            hair.position.y = typeId === 'mama_chubby' ? 2.24 : 1.82;
+
+            if (typeId === 'mama_chubby') {
+                // Длинные волосы для Мамы Пухляша
+                const longBack = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.35, 0.22), hairMat);
+                longBack.position.set(0, 1.58, -0.32);
+                const longLeft = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.1, 0.44), hairMat);
+                longLeft.position.set(-0.36, 1.72, -0.05);
+                const longRight = longLeft.clone();
+                longRight.position.x = 0.36;
+                root.add(longBack, longLeft, longRight);
+            }
+
+            let auraRing = null;
+            if (typeId === 'demon') {
+                hair.visible = false;
+                const crownMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+                const crownRed = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+                const crownBase = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.62), crownRed);
+                crownBase.position.y = 1.92;
+                root.add(crownBase);
+                for (let s = -1; s <= 1; s++) {
+                    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.42, 4), s === 0 ? crownMat : crownRed);
+                    spike.position.set(s * 0.22, 2.18, 0.2);
+                    root.add(spike);
+                }
+                const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.1), new THREE.MeshLambertMaterial({ color: 0x18181b }));
+                wingL.position.set(-0.58, 1.38, -0.22); wingL.rotation.z = 0.28;
+                const wingR = wingL.clone(); wingR.position.x = 0.58; wingR.rotation.z = -0.28;
+                const gemL = new THREE.Mesh(new THREE.OctahedronGeometry(0.14), crownMat);
+                gemL.position.set(-0.58, 1.56, -0.18);
+                const gemR = gemL.clone(); gemR.position.x = 0.58;
+                root.add(wingL, wingR, gemL, gemR);
+
+                auraRing = new THREE.Mesh(
+                    new THREE.RingGeometry(0.85, 1.2, 28),
+                    new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+                );
+                auraRing.rotation.x = -Math.PI / 2;
+                auraRing.position.y = 0.08;
+                root.add(auraRing);
+            }
+
+            const hitBox = new THREE.Mesh(new THREE.BoxGeometry(bodyW + 0.5, 2.0, bodyD + 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+            hitBox.position.y = 1.0;
+
+            root.add(leftLeg, rightLeg, body, leftArm, rightArm, head, hair, hitBox);
+            return { root, hitBox, leftLeg, rightLeg, leftArm, rightArm, scale, auraRing };
+        }
+
+        function updateMobCountUI() {
+            document.getElementById('mob-count').textContent = mobs.length;
+        }
+
+        function updateBossTopBar() {
+            const box = document.getElementById('boss-hp-box');
+            const mama = mobs.find(m => m.typeId === 'mama_chubby');
+            if (!mama) { box.classList.add('hidden'); return; }
+            box.classList.remove('hidden');
+            const pct = Math.max(0, Math.min(100, (mama.hp / mama.maxHp) * 100));
+            document.getElementById('boss-hp-name').textContent = `👑 ${mama.name}`;
+            document.getElementById('boss-hp-text').textContent = `${Math.max(0, Math.round(mama.hp))} / ${mama.maxHp}`;
+            document.getElementById('boss-hp-bar').style.width = `${pct}%`;
+        }
+
+        function removeMob(mob) {
+            scene.remove(mob.group);
+            const idx = mobs.indexOf(mob);
+            if (idx >= 0) mobs.splice(idx, 1);
+            if (grabbedMob === mob) {
+                grabbedMob = null;
+                grabHandsGroup.visible = false;
+            }
+            updateMobCountUI();
+            updateBossTopBar();
+        }
+
+        function spawnMob(typeId, pos, isBaby = false, behavior = 'peaceful', isBoss = false) {
+            const built = buildMobMesh(typeId, isBaby, isBoss);
+            built.root.position.copy(pos);
+
+            let mobThirdHand = null;
+            if (typeId !== 'mama_chubby' && (behavior === 'aggressive' || behavior === 'neutral' || isBoss || typeId === 'demon')) {
+                mobThirdHand = createStickHand(null, typeId === 'demon' ? 0x09090b : 0xf1c27d);
+                mobThirdHand.scale.set(0.95, 0.95, 1.28);
+                mobThirdHand.position.set(0, 0.95, 0.48);
+                mobThirdHand.rotation.y = Math.PI;
+                built.root.add(mobThirdHand);
+            }
+
+            scene.add(built.root);
+            const cfg = BOSS_CONFIG[typeId] || BOSS_CONFIG.anime;
+            const maxHp = isBoss ? cfg.hp : (typeId === 'demon' ? 180 : 40);
+
+            const mob = {
+                id: Math.random().toString(36).slice(2),
+                typeId,
+                name: (isBoss ? `[Босс • ${cfg.label}] ` : (isBaby ? 'Малыш: ' : '')) + MOB_NAMES[typeId],
+                isBaby,
+                isBoss,
+                behavior,
+                hp: maxHp,
+                maxHp,
+                attackDamage: isBoss ? cfg.damage : (typeId === 'demon' ? 14 : 6),
+                shootCooldown: typeId === 'demon' ? 3.2 : 2.2,
+                dashCooldown: 9.0,
+                counterActive: false,
+                counterTimer: 0,
+                giantTimer: 0,
+                auraRing: built.auraRing,
+                mobThirdHand,
+                group: built.root,
+                hitBox: built.hitBox,
+                leftLeg: built.leftLeg,
+                rightLeg: built.rightLeg,
+                leftArm: built.leftArm,
+                rightArm: built.rightArm,
+                scale: built.scale,
+                baseScale: built.scale,
+                vel: new THREE.Vector3(0, 0, 0),
+                yaw: Math.random() * Math.PI * 2,
+                walkTimer: Math.random() * 2,
+                isMoving: false,
+                hurtTimer: 0,
+                webSlowTimer: 0,
+                meleeCooldown: 1.2,
+                inLove: false,
+                loveTimer: 0,
+                breedCooldown: 0
+            };
+            built.hitBox.userData = { isMobHitbox: true, mob };
+            mobs.push(mob);
+            updateMobCountUI();
+            return mob;
+        }
+
+        function damageMob(mob, amount) {
+            if (mob.typeId === 'demon' && mob.counterActive && !mob.isBaby) {
+                mob.counterActive = false;
+                mob.giantTimer = 5.0;
+                mob.scale = mob.baseScale * 2;
+                mob.group.scale.setScalar(mob.scale);
+                if (mob.mobThirdHand) mob.mobThirdHand.scale.set(1.9, 1.9, 2.56);
+                player.grabbedByMob = mob;
+                player.grabTimer = 3.5;
+                player.grabPhase = 0;
+                shootMobLiquidWeb(mob, -0.22);
+                shootMobLiquidWeb(mob, 0);
+                shootMobLiquidWeb(mob, 0.22);
+                showToast('🔥 КАУНТЕР! Король Тьмы вырос в 2 раза и выстрелил тройным залпом!');
+                return;
+            }
+            const actualDmg = (mob.typeId === 'demon' && mob.isBoss) ? Math.max(1, Math.round(amount * 0.72)) : amount;
+            mob.hp -= actualDmg;
+            mob.hurtTimer = 0.25;
+            if (mob.behavior === 'neutral') {
+                mob.behavior = 'aggressive';
+                if (!mob.mobThirdHand) {
+                    mob.mobThirdHand = createStickHand(null, mob.typeId === 'demon' ? 0x09090b : 0xf1c27d);
+                    mob.mobThirdHand.scale.set(0.95, 0.95, 1.28);
+                    mob.mobThirdHand.position.set(0, 0.95, 0.48);
+                    mob.mobThirdHand.rotation.y = Math.PI;
+                    mob.group.add(mob.mobThirdHand);
+                }
+                showToast(`${mob.name} теперь агрессивен!`);
+            }
+            if (mob.hp <= 0) {
+                if (mob.typeId === 'mama_chubby' && !mamaUnlocked) {
+                    mamaUnlocked = true;
+                    document.getElementById('btn-spawn-mama').classList.remove('hidden');
+                    showToast('🎉 Победа! Мама Пухляша теперь доступна для спавна в [G]!');
+                } else {
+                    showToast(`Побеждён: ${mob.name}!`);
+                }
+                removeMob(mob);
+            } else if (mob.typeId === 'mama_chubby') {
+                updateBossTopBar();
+            }
+        }
+
+        // ===== 7. ИГРОК И ИНТЕРФЕЙС =====
+        const player = {
+            pos: new THREE.Vector3(0, 0.52, 6.5),
+            vel: new THREE.Vector3(0, 0, 0),
+            yaw: 0,
+            pitch: 0,
+            height: 1.65,
+            onGround: true,
+            speed: 6.2,
+            speedBoostTimer: 0,
+            jumpForce: 8.6,
+            hp: 100,
+            bossAttempts: 3,
+            webSlowTimer: 0,
+            grabbedByMob: null,
+            grabTimer: 0,
+            grabPhase: 0
+        };
+
+        function updateAttemptsUI() {
+            const box = document.getElementById('attempts-box');
+            const txt = document.getElementById('attempts-text');
+            if (currentWorld === 'island') {
+                box.classList.add('hidden');
+            } else {
+                box.classList.remove('hidden');
+                txt.textContent = player.bossAttempts > 0 ? '❤️'.repeat(player.bossAttempts) : '0';
+            }
+        }
+
+        function updatePlayerHPUI() {
+            const p = Math.max(0, Math.min(100, player.hp));
+            document.getElementById('player-hp-bar').style.width = `${p}%`;
+            document.getElementById('player-hp-text').textContent = Math.round(p);
+        }
+
+        function damagePlayer(amount) {
+            if (currentWorld === 'island') return;
+            player.hp = Math.max(0, player.hp - amount);
+            updatePlayerHPUI();
+            SoundFX.hit();
+            if (player.hp <= 0) {
+                player.bossAttempts--;
+                updateAttemptsUI();
+                if (player.bossAttempts <= 0) {
+                    showToast('💀 Попытки закончились! Возврат на остров...');
+                    setTimeout(() => enterWorld('island'), 900);
+                } else {
+                    showToast(`Вы погибли! Осталось попыток: ${player.bossAttempts}`);
+                    player.hp = 100;
+                    updatePlayerHPUI();
+                    player.pos.set(0, 0.52, currentWorld === 'big_arena' ? 9 : 5);
+                    player.grabbedByMob = null;
+                }
+            }
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const el = document.getElementById('toast');
+            el.textContent = msg;
+            el.style.opacity = '1';
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2400);
+        }
+
+        function buildHotbar() {
+            const hb = document.getElementById('hotbar');
+            hb.innerHTML = '';
+            BLOCK_TYPES.forEach((b, i) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `w-11 h-11 rounded-xl flex flex-col items-center justify-center border text-[9px] font-bold transition shrink-0 ${
+                    i === selectedBlockIdx ? 'border-cyan-400 bg-slate-800 scale-105' : 'border-white/10 bg-slate-900/70 hover:bg-slate-800'
+                }`;
+                btn.innerHTML = `<div class="w-5 h-5 rounded mb-0.5 border border-black/30" style="background:${b.color}"></div><span>${i + 1 > 9 ? (i === 9 ? '0' : '-') : i + 1}</span>`;
+                btn.onclick = () => { selectedBlockIdx = i; buildHotbar(); };
+                hb.appendChild(btn);
+            });
+        }
+        buildHotbar();
+
+        let isPlaying = false;
+        let isModalOpen = false;
+        const startOverlay = document.getElementById('start-overlay');
+        const spawnModal = document.getElementById('spawn-modal');
+        const worldModal = document.getElementById('world-modal');
+        const moonEasterModal = document.getElementById('moon-easter-modal');
+        const mpModal = document.getElementById('mp-modal');
+        let moonEasterTriggered = false;
+
+        // Безопасный запрос Pointer Lock (без ошибки SecurityError при быстром повторном входе)
+        function safeRequestPointerLock() {
+            try {
+                const res = renderer.domElement.requestPointerLock?.();
+                if (res && typeof res.catch === 'function') res.catch(() => {});
+            } catch (e) {}
+        }
+
+        // ===== МУЛЬТИПЛЕЕР ПО ССЫЛКЕ (PeerJS / WebRTC) =====
+        let peer = null;
+        let mpConns = new Map();
+        const remotePlayers = new Map();
+        let mpSendTimer = 0;
+
+        function updateMpStatus(text) {
+            const el = document.getElementById('mp-status');
+            if (el) el.textContent = 'Статус: ' + text;
+            const badge = document.getElementById('mp-badge');
+            if (badge) badge.textContent = 1 + remotePlayers.size;
+        }
+
+        function makeRemoteAvatar() {
+            const g = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.9, 0.36), new THREE.MeshLambertMaterial({ color: 0x38bdf8 }));
+            body.position.y = 0.95;
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshLambertMaterial({ color: 0xf1c27d }));
+            head.position.y = 1.65;
+            const legL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.55, 0.24), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+            legL.position.set(-0.16, 0.27, 0);
+            const legR = legL.clone(); legR.position.x = 0.16;
+            const arm = createStickHand(null, 0xf1c27d);
+            arm.scale.set(0.85, 0.85, 1.2);
+            arm.position.set(0, 1.0, -0.45);
+            g.add(body, head, legL, legR, arm);
+            scene.add(g);
+            return g;
+        }
+
+        function attachPeerConn(conn) {
+            conn.on('open', () => {
+                mpConns.set(conn.peer, conn);
+                if (!remotePlayers.has(conn.peer)) remotePlayers.set(conn.peer, makeRemoteAvatar());
+                updateMpStatus(`В сети игроков: ${1 + remotePlayers.size}`);
+                showToast('🌐 Игрок подключился!');
+            });
+            conn.on('data', data => {
+                if (!data || !data.type) return;
+                if (data.type === 'pos') {
+                    let av = remotePlayers.get(conn.peer);
+                    if (!av) { av = makeRemoteAvatar(); remotePlayers.set(conn.peer, av); updateMpStatus(`В сети игроков: ${1 + remotePlayers.size}`); }
+                    av.position.set(data.x, data.y, data.z);
+                    av.rotation.y = data.yaw;
+                } else if (data.type === 'block') {
+                    if (data.op === 'add') addBlock(data.x, data.y, data.z, data.btype);
+                    else removeBlock(data.x, data.y, data.z);
+                }
+            });
+            conn.on('close', () => {
+                mpConns.delete(conn.peer);
+                const av = remotePlayers.get(conn.peer);
+                if (av) { scene.remove(av); remotePlayers.delete(conn.peer); }
+                updateMpStatus(`В сети игроков: ${1 + remotePlayers.size}`);
+            });
+        }
+
+        window.toggleMpModal = function(open) {
+            isModalOpen = open;
+            mpModal.classList.toggle('hidden', !open);
+            mpModal.classList.toggle('flex', open);
+            if (open) {
+                spawnModal.classList.add('hidden'); spawnModal.classList.remove('flex');
+                worldModal.classList.add('hidden'); worldModal.classList.remove('flex');
+                document.exitPointerLock?.();
+            } else if (isPlaying) {
+                safeRequestPointerLock();
+            }
+        };
+
+        window.hostMultiplayerRoom = function() {
+            // Мгновенно создаём красивый код комнаты (работает даже без интернета и PeerJS)
+            const code = 'MC-' + Math.random().toString(36).substring(2, 6).toUpperCase() + '-' + Math.floor(10 + Math.random() * 89);
+            const inp = document.getElementById('mp-share-link');
+            if (inp) inp.value = code;
+            const joinInp = document.getElementById('mp-join-id');
+            if (joinInp) joinInp.value = code;
+            document.getElementById('mp-link-box').classList.remove('hidden');
+            copyMpLink();
+            updateMpStatus(`Код комнаты: ${code} (скопирован!)`);
+
+            // Пытаемся поднять WebRTC в фоне, не мешая копированию кода
+            if (typeof Peer === 'undefined') return;
+            try {
+                if (peer) { try { peer.destroy(); } catch (e) {} }
+                peer = new Peer(code, {
+                    debug: 0,
+                    config: {
+                        iceServers: [
+                            { urls: 'stun:stun.l.google.com:19302' },
+                            { urls: 'stun:stun1.l.google.com:19302' }
+                        ]
+                    }
+                });
+                peer.on('open', id => {
+                    updateMpStatus(`Комната онлайн! Код: ${id}`);
+                });
+                peer.on('connection', attachPeerConn);
+                peer.on('error', () => {
+                    updateMpStatus(`Код готов: ${code} (сеть ограничена в предпросмотре)`);
+                });
+            } catch (e) {}
+        };
+
+        window.joinMultiplayerRoom = function(forcedId = null) {
+            const id = (forcedId || document.getElementById('mp-join-id').value || '').trim();
+            if (!id) { showToast('Введите ID комнаты'); return; }
+            if (typeof Peer === 'undefined') { showToast('PeerJS не загрузился'); return; }
+            if (peer) { try { peer.destroy(); } catch (e) {} }
+            updateMpStatus('Подключение к ' + id + '...');
+            peer = new Peer({
+                config: {
+                    iceServers: [
+                        { urls: 'stun:stun.l.google.com:19302' },
+                        { urls: 'stun:stun1.l.google.com:19302' }
+                    ]
+                }
+            });
+            peer.on('open', () => {
+                const conn = peer.connect(id, { reliable: true });
+                attachPeerConn(conn);
+                updateMpStatus('Соединение с ' + id + '...');
+            });
+            peer.on('connection', attachPeerConn);
+            peer.on('error', err => {
+                updateMpStatus('Ошибка: ' + (err.type || err.message || err));
+                showToast('Не удалось подключиться: ' + (err.type || 'сбой'));
+            });
+        };
+
+        window.copyMpLink = function() {
+            const inp = document.getElementById('mp-share-link');
+            if (!inp || !inp.value) return;
+            inp.select();
+            inp.setSelectionRange(0, 99999);
+            try {
+                document.execCommand('copy');
+                showToast('📋 Код скопирован: ' + inp.value);
+            } catch (e) {
+                showToast('Выделите и скопируйте код вручную');
+            }
+        };
+
+        window.downloadGameSite = function() {
+            try {
+                // Клонируем документ, чтобы на GitHub Pages игра всегда открывалась со стартового экрана "Играть"
+                const clone = document.documentElement.cloneNode(true);
+                const startEl = clone.querySelector('#start-overlay');
+                if (startEl) { startEl.classList.remove('hidden'); startEl.classList.add('flex'); }
+                ['#mp-modal', '#spawn-modal', '#world-modal', '#moon-easter-modal'].forEach(sel => {
+                    const m = clone.querySelector(sel);
+                    if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+                });
+                const html = '<!DOCTYPE html>\n' + clone.outerHTML;
+                const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'index.html';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast('📥 Чистый index.html скачан! На GitHub Pages он откроется с кнопки «Играть».');
+            } catch (e) {
+                showToast('Не удалось скачать файл');
+            }
+        };
+
+        document.getElementById('btn-close-spawn').addEventListener('click', () => toggleSpawnModal(false));
+
+        document.getElementById('btn-play').addEventListener('click', () => {
+            isPlaying = true;
+            startOverlay.classList.add('hidden');
+            startOverlay.classList.remove('flex');
+            SoundFX.ensure();
+            if (!isTouchDevice) safeRequestPointerLock();
+        });
+
+        window.toggleSpawnModal = function(open) {
+            isModalOpen = open;
+            spawnModal.classList.toggle('hidden', !open);
+            spawnModal.classList.toggle('flex', open);
+            if (open) {
+                worldModal.classList.add('hidden'); worldModal.classList.remove('flex');
+                mpModal.classList.add('hidden'); mpModal.classList.remove('flex');
+                document.exitPointerLock?.();
+            } else if (isPlaying && !isTouchDevice) {
+                safeRequestPointerLock();
+            }
+        };
+
+        window.closeMoonModal = function() {
+            moonEasterModal.classList.add('hidden');
+            moonEasterModal.classList.remove('flex');
+            isModalOpen = false;
+            if (isPlaying && !isTouchDevice) safeRequestPointerLock();
+        };
+
+        function broadcastMp(msg) {
+            for (const conn of mpConns.values()) {
+                if (conn.open) {
+                    try { conn.send(msg); } catch (e) {}
+                }
+            }
+        }
+
+        document.querySelectorAll('.beh-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                spawnBehavior = btn.dataset.beh;
+                document.querySelectorAll('.beh-btn').forEach(b => {
+                    const active = b === btn;
+                    b.classList.toggle('bg-emerald-600', active);
+                    b.classList.toggle('text-white', active);
+                    b.classList.toggle('bg-slate-800', !active);
+                    b.classList.toggle('text-slate-300', !active);
+                });
+            });
+        });
+
+        window.spawnMobFromUI = function(typeId, forcePlanet = false) {
+            const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+            const pos = player.pos.clone().addScaledVector(forward, 3.2);
+            pos.y = 0.52;
+            spawnMob(typeId, pos, false, spawnBehavior, forcePlanet);
+            toggleSpawnModal(false);
+            showToast(`Заспавнен: ${MOB_NAMES[typeId]}${forcePlanet ? ' (Планета)' : ''}`);
+        };
+
+        window.toggleWorldModal = function(open) {
+            isModalOpen = open;
+            worldModal.classList.toggle('hidden', !open);
+            worldModal.classList.toggle('flex', open);
+            if (open) {
+                spawnModal.classList.add('hidden'); spawnModal.classList.remove('flex');
+                mpModal.classList.add('hidden'); mpModal.classList.remove('flex');
+                document.exitPointerLock?.();
+            } else if (isPlaying) {
+                safeRequestPointerLock();
+            }
+        };
+
+        window.clearAllMobs = function() {
+            while (mobs.length > 0) removeMob(mobs[0]);
+            showToast('Все мобы удалены');
+        };
+
+        window.resetIsland = function() {
+            if (currentWorld === 'big_arena') generateBigArena();
+            else if (currentWorld === 'arena') generateArena();
+            else generateIsland();
+            player.pos.set(0, 0.52, currentWorld === 'big_arena' ? 9 : 6.5);
+            player.vel.set(0, 0, 0);
+            showToast('Мир восстановлен');
+        };
+
+        window.enterWorld = function(world, bossType = 'anime') {
+            while (mobs.length > 0) removeMob(mobs[0]);
+            clearArenaPickups();
+            clearMamaAttacks();
+            if (moonDecorGroup) { scene.remove(moonDecorGroup); moonDecorGroup = null; }
+            scene.background = new THREE.Color(0x87ceeb);
+            scene.fog = new THREE.Fog(0x87ceeb, 28, 70);
+            const hpBox = document.getElementById('player-hp-box');
+            toggleWorldModal(false);
+            closeMoonModal();
+
+            if (world === 'moon') {
+                currentWorld = 'moon';
+                generateMoon();
+                player.pos.set(0, 0.52, 7.5);
+                player.vel.set(0, 0, 0);
+                player.hp = 100;
+                player.bossAttempts = 3;
+                updatePlayerHPUI();
+                updateAttemptsUI();
+                hpBox.classList.remove('hidden');
+                const boss = spawnMob(bossType || 'mama_chubby', new THREE.Vector3(0, 0.52, -4), false, 'aggressive', true);
+                updateBossTopBar();
+                showToast(`🌕 Луна 20×20! Босс: ${boss.name} (${boss.maxHp} HP)`);
+            } else if (world === 'arena') {
+                currentWorld = 'arena';
+                generateArena();
+                player.pos.set(0, 0.52, 5.5);
+                player.vel.set(0, 0, 0);
+                player.hp = 100;
+                player.bossAttempts = 3;
+                updatePlayerHPUI();
+                updateAttemptsUI();
+                hpBox.classList.remove('hidden');
+                const boss = spawnMob(bossType, new THREE.Vector3(0, 0.52, -4), false, 'aggressive', true);
+                showToast(`Арена! Босс: ${boss.name} (${boss.maxHp} HP) • 3 попытки`);
+            } else if (world === 'big_arena') {
+                currentWorld = 'big_arena';
+                generateBigArena();
+                player.pos.set(0, 0.52, 9.5);
+                player.vel.set(0, 0, 0);
+                player.hp = 100;
+                player.bossAttempts = 3;
+                updatePlayerHPUI();
+                updateAttemptsUI();
+                hpBox.classList.remove('hidden');
+                const boss = spawnMob(bossType, new THREE.Vector3(0, 0.52, -5), false, 'aggressive', true);
+                showToast(`Большая Арена! Босс: ${boss.name} (${boss.maxHp} HP) • 3 попытки`);
+            } else {
+                currentWorld = 'island';
+                generateIsland();
+                player.pos.set(0, 0.52, 6.5);
+                player.vel.set(0, 0, 0);
+                player.hp = 100;
+                updatePlayerHPUI();
+                updateAttemptsUI();
+                hpBox.classList.add('hidden');
+                updateBossTopBar();
+                showToast('🏝️ Остров-песочница 20×20×10');
+            }
+        };
+
+        window.downloadGameSite = function() {
+            try {
+                // Скачиваем чистый автономный файл index.html, готовый для публикации в интернете
+                const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+                const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'minecraft_sandbox.html';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast('📥 Файл игры скачан! Залей его на app.netlify.com/drop для игры по сети.');
+            } catch (e) {
+                showToast('Не удалось скачать файл');
+            }
+        };
+
+        // ===== 8. УПРАВЛЕНИЕ =====
+        const keys = {};
+        const raycaster = new THREE.Raycaster();
+        let lmbDown = false, lmbHoldTime = 0, rmbDown = false, rmbHoldTime = 0;
+
+        window.addEventListener('keydown', e => {
+            keys[e.code] = true;
+            if (!isPlaying) return;
+            if (e.code === 'KeyG') toggleSpawnModal(spawnModal.classList.contains('hidden'));
+            if (e.code === 'KeyP') toggleWorldModal(worldModal.classList.contains('hidden'));
+            if (e.code === 'KeyR') reloadWebShooter();
+            if (e.code === 'KeyE') {
+                if (grabbedMob) {
+                    grabbedMob = null;
+                    grabHandsGroup.visible = false;
+                } else {
+                    raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+                    const hits = raycaster.intersectObjects(mobs.map(m => m.hitBox), false);
+                    if (hits.length > 0 && hits[0].distance < 7.5) {
+                        grabbedMob = hits[0].object.userData.mob;
+                        grabHandsGroup.visible = true;
+                    }
+                }
+            }
+            if (e.code === 'Space' && player.grabbedByMob) {
+                player.grabbedByMob = null;
+                showToast('Вы вырвались из захвата!');
+            }
+            if (e.code.startsWith('Digit')) {
+                const n = parseInt(e.code.replace('Digit', ''), 10);
+                selectedBlockIdx = n === 0 ? 9 : n - 1;
+                if (selectedBlockIdx >= 0 && selectedBlockIdx < BLOCK_TYPES.length) buildHotbar();
+            }
+            if (e.code === 'Minus') { selectedBlockIdx = 10; buildHotbar(); }
+        });
+        window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+        window.addEventListener('mousemove', e => {
+            if (document.pointerLockElement !== renderer.domElement || isModalOpen) return;
+            player.yaw -= e.movementX * 0.0022;
+            player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - e.movementY * 0.0022));
+        });
+
+        window.addEventListener('wheel', e => {
+            if (!isPlaying || isModalOpen) return;
+            selectedBlockIdx = (selectedBlockIdx + (e.deltaY > 0 ? 1 : -1) + BLOCK_TYPES.length) % BLOCK_TYPES.length;
+            buildHotbar();
+        });
+
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        window.addEventListener('mousedown', e => {
+            if (!isPlaying || isModalOpen) return;
+            if (document.pointerLockElement !== renderer.domElement) {
+                safeRequestPointerLock();
+                return;
+            }
+            if (e.button === 0) {
+                lmbDown = true;
+                lmbHoldTime = 0;
+                raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+                const mobHits = raycaster.intersectObjects(mobs.map(m => m.hitBox), false);
+                if (mobHits.length > 0 && mobHits[0].distance < 3.4) {
+                    const m = mobHits[0].object.userData.mob;
+                    damageMob(m, 16);
+                    SoundFX.hit();
+                    const push = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+                    m.vel.addScaledVector(push, 5.5);
+                } else {
+                    shootLiquidWeb();
+                }
+            } else if (e.button === 2) {
+                rmbDown = true;
+                rmbHoldTime = 0;
+                raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+                const mobHits = raycaster.intersectObjects(mobs.map(m => m.hitBox), false);
+                if (mobHits.length > 0 && mobHits[0].distance < 4.5) {
+                    const m = mobHits[0].object.userData.mob;
+                    if (!m.isBaby && m.breedCooldown <= 0) {
+                        m.inLove = true;
+                        m.loveTimer = 10;
+                        showToast(`${m.name} в режиме любви ❤️`);
+                    }
+                    return;
+                }
+                const blockHits = raycaster.intersectObjects(blockMeshes, false);
+                if (blockHits.length > 0 && blockHits[0].distance < 6.0) {
+                    const hit = blockHits[0];
+                    if (hit.object.userData.type === 'tnt') return;
+                    const n = hit.face.normal;
+                    const nx = hit.object.userData.x + n.x;
+                    const ny = hit.object.userData.y + n.y;
+                    const nz = hit.object.userData.z + n.z;
+                    addBlock(nx, ny, nz, BLOCK_TYPES[selectedBlockIdx].id);
+                }
+            }
+        });
+
+        window.addEventListener('mouseup', e => {
+            if (e.button === 0) { lmbDown = false; lmbHoldTime = 0; document.getElementById('mine-ring').classList.add('hidden'); }
+            if (e.button === 2) { rmbDown = false; rmbHoldTime = 0; document.getElementById('mine-ring').classList.add('hidden'); }
+        });
+
+        // ===== СЕНСОРНОЕ УПРАВЛЕНИЕ ДЛЯ ТЕЛЕФОНОВ =====
+        const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
+        if (isTouchDevice) {
+            const mc = document.getElementById('mobile-controls');
+            mc.classList.remove('hidden');
+            mc.classList.add('flex');
+
+            // Кнопки ходьбы (D-pad)
+            document.querySelectorAll('.mob-btn').forEach(btn => {
+                const code = btn.dataset.key;
+                btn.addEventListener('touchstart', e => { e.preventDefault(); keys[code] = true; }, { passive: false });
+                btn.addEventListener('touchend', e => { e.preventDefault(); keys[code] = false; }, { passive: false });
+                btn.addEventListener('touchcancel', () => { keys[code] = false; });
+            });
+
+            // Прыжок / вырваться из захвата
+            const jumpBtn = document.getElementById('mob-act-jump');
+            jumpBtn.addEventListener('touchstart', e => {
+                e.preventDefault();
+                keys['Space'] = true;
+                if (player.grabbedByMob) {
+                    player.grabbedByMob = null;
+                    showToast('Вы вырвались из захвата!');
+                }
+            }, { passive: false });
+            jumpBtn.addEventListener('touchend', e => { e.preventDefault(); keys['Space'] = false; }, { passive: false });
+
+            // Выстрел паутиной / удар моба вблизи
+            document.getElementById('mob-act-shoot').addEventListener('touchstart', e => {
+                e.preventDefault();
+                if (!isPlaying || isModalOpen) return;
+                raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+                const mobHits = raycaster.intersectObjects(mobs.map(m => m.hitBox), false);
+                if (mobHits.length > 0 && mobHits[0].distance < 3.4) {
+                    const m = mobHits[0].object.userData.mob;
+                    damageMob(m, 16);
+                    SoundFX.hit();
+                    const push = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+                    m.vel.addScaledVector(push, 5.5);
+                } else {
+                    shootLiquidWeb();
+                }
+            }, { passive: false });
+
+            // Поставить блок / скрестить моба / поджечь TNT
+            document.getElementById('mob-act-place').addEventListener('touchstart', e => {
+                e.preventDefault();
+                if (!isPlaying || isModalOpen) return;
+                raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+                const mobHits = raycaster.intersectObjects(mobs.map(m => m.hitBox), false);
+                if (mobHits.length > 0 && mobHits[0].distance < 4.5) {
+                    const m = mobHits[0].object.userData.mob;
+                    if (!m.isBaby && m.breedCooldown <= 0) {
+                        m.inLove = true;
+                        m.loveTimer = 10;
+                        showToast(`${m.name} в режиме любви ❤️`);
+                    }
+                    return;
+                }
+                const blockHits = raycaster.intersectObjects(blockMeshes, false);
+                if (blockHits.length > 0 && blockHits[0].distance < 6.0) {
+                    const hit = blockHits[0];
+                    if (hit.object.userData.type === 'tnt') {
+                        const d = hit.object.userData;
+                        primedTNTs.push({ x: d.x, y: d.y, z: d.z, timer: 3.0, mesh: hit.object });
+                        showToast('TNT подожжён! Взрыв через 3 сек!');
+                        return;
+                    }
+                    const n = hit.face.normal;
+                    addBlock(hit.object.userData.x + n.x, hit.object.userData.y + n.y, hit.object.userData.z + n.z, BLOCK_TYPES[selectedBlockIdx].id);
+                }
+            }, { passive: false });
+
+            // Взять / отпустить моба [E]
+            document.getElementById('mob-act-grab').addEventListener('touchstart', e => {
+                e.preventDefault();
+                if (!isPlaying || isModalOpen) return;
+                if (grabbedMob) {
+                    grabbedMob = null;
+                    grabHandsGroup.visible = false;
+                } else {
+                    raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+                    const hits = raycaster.intersectObjects(mobs.map(m => m.hitBox), false);
+                    if (hits.length > 0 && hits[0].distance < 7.5) {
+                        grabbedMob = hits[0].object.userData.mob;
+                        grabHandsGroup.visible = true;
+                    }
+                }
+            }, { passive: false });
+
+            // Перезарядка паутины [R]
+            document.getElementById('mob-act-reload').addEventListener('touchstart', e => {
+                e.preventDefault();
+                if (isPlaying && !isModalOpen) reloadWebShooter();
+            }, { passive: false });
+
+            // Поворот камеры свайпом по экрану
+            let lookTouchId = null, lastTouchX = 0, lastTouchY = 0;
+            renderer.domElement.addEventListener('touchstart', e => {
+                if (!isPlaying || isModalOpen || lookTouchId !== null) return;
+                const t = e.changedTouches[0];
+                lookTouchId = t.identifier;
+                lastTouchX = t.clientX;
+                lastTouchY = t.clientY;
+            }, { passive: true });
+            renderer.domElement.addEventListener('touchmove', e => {
+                if (!isPlaying || isModalOpen || lookTouchId === null) return;
+                for (const t of e.changedTouches) {
+                    if (t.identifier === lookTouchId) {
+                        const dx = t.clientX - lastTouchX;
+                        const dy = t.clientY - lastTouchY;
+                        player.yaw -= dx * 0.0055;
+                        player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - dy * 0.0055));
+                        lastTouchX = t.clientX;
+                        lastTouchY = t.clientY;
+                        break;
+                    }
+                }
+            }, { passive: true });
+            const endLookTouch = e => {
+                for (const t of e.changedTouches) {
+                    if (t.identifier === lookTouchId) { lookTouchId = null; break; }
+                }
+            };
+            renderer.domElement.addEventListener('touchend', endLookTouch, { passive: true });
+            renderer.domElement.addEventListener('touchcancel', endLookTouch, { passive: true });
+        }
+
+        // ===== 9. ГЛАВНЫЙ ЦИКЛ =====
+        let lastTime = performance.now();
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.05, (now - lastTime) / 1000);
+            lastTime = now;
+
+            if (!isPlaying) {
+                camera.position.set(Math.sin(now * 0.0003) * 14, 9, Math.cos(now * 0.0003) * 14);
+                camera.lookAt(0, 1, 0);
+                renderer.render(scene, camera);
+                return;
+            }
+
+            if (player.webSlowTimer > 0) player.webSlowTimer -= dt;
+            if (player.speedBoostTimer > 0) player.speedBoostTimer -= dt;
+
+            // Бонусы на большой арене (хилка и ускорение)
+            for (const p of arenaPickups) {
+                if (!p.active) {
+                    p.respawnTimer -= dt;
+                    if (p.respawnTimer <= 0) { p.active = true; p.mesh.visible = true; }
+                    continue;
+                }
+                p.mesh.rotation.y += dt * 1.8;
+                p.mesh.position.y = 1.05 + Math.sin(now * 0.004) * 0.18;
+                if (player.pos.distanceTo(new THREE.Vector3(p.x, player.pos.y, p.z)) < 1.35) {
+                    p.active = false; p.mesh.visible = false; p.respawnTimer = 10.0;
+                    if (p.type === 'heal') {
+                        player.hp = Math.min(100, player.hp + 35);
+                        updatePlayerHPUI();
+                        showToast('💚 Хилка! +35 HP');
+                    } else {
+                        player.speedBoostTimer = 6.0;
+                        showToast('⚡ Ускорение на 6 секунд!');
+                    }
+                    SoundFX.spawnBaby();
+                }
+            }
+
+            // Захват игрока мобом
+            if (player.grabbedByMob) {
+                player.grabTimer -= dt;
+                player.grabPhase += dt * 3.5;
+                const m = player.grabbedByMob;
+                const dir = new THREE.Vector3(Math.sin(m.yaw), 0, Math.cos(m.yaw));
+                const dist = 2.2 + Math.sin(player.grabPhase) * 1.4;
+                player.pos.x = m.group.position.x + dir.x * dist;
+                player.pos.z = m.group.position.z + dir.z * dist;
+                if (player.grabTimer <= 0 || !mobs.includes(m)) player.grabbedByMob = null;
+            } else {
+                const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+                const rgt = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+                const move = new THREE.Vector3();
+                if (keys['KeyW']) move.add(fwd);
+                if (keys['KeyS']) move.sub(fwd);
+                if (keys['KeyD']) move.add(rgt);
+                if (keys['KeyA']) move.sub(rgt);
+                if (move.lengthSq() > 0) move.normalize();
+
+                const curSpeed = player.speed * (player.speedBoostTimer > 0 ? 1.65 : 1.0) * (player.webSlowTimer > 0 ? 0.42 : 1.0);
+                player.vel.x = move.x * curSpeed;
+                player.vel.z = move.z * curSpeed;
+                if (keys['Space'] && player.onGround) {
+                    player.vel.y = currentWorld === 'moon' ? player.jumpForce * 1.25 : player.jumpForce;
+                    player.onGround = false;
+                }
+                player.vel.y -= (currentWorld === 'moon' ? 12 : 22) * dt;
+
+                // Коллизия со стенами по X и Z (чтобы не проходить сквозь блоки)
+                const checkYLow = Math.floor(player.pos.y + 0.55);
+                const checkYHigh = Math.floor(player.pos.y + 1.45);
+                const nextX = player.pos.x + player.vel.x * dt;
+                const hitWallX = hasSolidBlock(Math.round(nextX), checkYLow, Math.round(player.pos.z))
+                              || hasSolidBlock(Math.round(nextX), checkYHigh, Math.round(player.pos.z));
+                if (!hitWallX) player.pos.x = nextX;
+
+                const nextZ = player.pos.z + player.vel.z * dt;
+                const hitWallZ = hasSolidBlock(Math.round(player.pos.x), checkYLow, Math.round(nextZ))
+                              || hasSolidBlock(Math.round(player.pos.x), checkYHigh, Math.round(nextZ));
+                if (!hitWallZ) player.pos.z = nextZ;
+
+                // Вертикальная физика с реальной опорой на блоки (чтобы не ходить по воздуху)
+                player.pos.y += player.vel.y * dt;
+                const footBx = Math.round(player.pos.x);
+                const footBz = Math.round(player.pos.z);
+                const footBy = Math.floor(player.pos.y - 0.05);
+                if (player.vel.y <= 0 && hasSolidBlock(footBx, footBy, footBz)) {
+                    const topY = footBy + 0.5;
+                    if (player.pos.y <= topY + 0.25) {
+                        player.pos.y = topY;
+                        player.vel.y = 0;
+                        player.onGround = true;
+                    }
+                } else {
+                    player.onGround = false;
+                }
+
+                // Проверка ультра-пасхалки: высота 67 блоков на острове
+                if (currentWorld === 'island' && !moonEasterTriggered && player.pos.y >= 67) {
+                    moonEasterTriggered = true;
+                    isModalOpen = true;
+                    moonEasterModal.classList.remove('hidden');
+                    moonEasterModal.classList.add('flex');
+                    document.exitPointerLock?.();
+                }
+
+                if (currentWorld === 'big_arena') {
+                    player.pos.x = Math.max(-13, Math.min(12, player.pos.x));
+                    player.pos.z = Math.max(-13, Math.min(12, player.pos.z));
+                } else if (currentWorld === 'arena') {
+                    player.pos.x = Math.max(-7, Math.min(6, player.pos.x));
+                    player.pos.z = Math.max(-7, Math.min(6, player.pos.z));
+                } else if (player.pos.y < -18) {
+                    player.pos.set(0, 2, 6); player.vel.set(0, 0, 0);
+                }
+            }
+
+            // Обновление атак Мамы Пухляша (лазер с красным кругом и жировые метеориты)
+            for (let i = mamaAttacks.length - 1; i >= 0; i--) {
+                const a = mamaAttacks[i];
+                if (a.type === 'laser') {
+                    if (a.warnTimer > 0) {
+                        a.warnTimer -= dt;
+                        a.mesh.scale.setScalar(0.85 + Math.sin(now * 0.03) * 0.15);
+                        if (a.warnTimer <= 0 && !a.beam) {
+                            const beam = new THREE.Mesh(
+                                new THREE.CylinderGeometry(0.45, 0.9, 18, 12),
+                                new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.9 })
+                            );
+                            beam.position.set(a.target.x, 9, a.target.z);
+                            scene.add(beam);
+                            a.beam = beam;
+                            SoundFX.boom();
+                        }
+                    } else {
+                        a.activeTimer -= dt;
+                        if (!a.hitPlayer && player.pos.distanceTo(new THREE.Vector3(a.target.x, player.pos.y, a.target.z)) < 1.9) {
+                            a.hitPlayer = true;
+                            damagePlayer(18);
+                            player.webSlowTimer = 2.5;
+                            showToast('💥 Попадание лазером из паутины!');
+                        }
+                        if (a.activeTimer <= 0) {
+                            scene.remove(a.mesh);
+                            if (a.beam) scene.remove(a.beam);
+                            mamaAttacks.splice(i, 1);
+                        }
+                    }
+                } else if (a.type === 'meteor') {
+                    a.mesh.position.y -= a.speed * dt;
+                    a.mesh.rotation.x += dt * 3; a.mesh.rotation.z += dt * 2;
+                    if (a.mesh.position.y <= 0.8) {
+                        SoundFX.boom();
+                        if (player.pos.distanceTo(new THREE.Vector3(a.mesh.position.x, player.pos.y, a.mesh.position.z)) < 2.2) {
+                            damagePlayer(15);
+                            showToast('☄️ Попал жировой метеорит!');
+                        }
+                        scene.remove(a.mesh);
+                        mamaAttacks.splice(i, 1);
+                    }
+                }
+            }
+
+            // Поджог TNT (1 сек)
+            if (rmbDown) {
+                raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+                const hits = raycaster.intersectObjects(blockMeshes, false);
+                if (hits.length > 0 && hits[0].distance < 6.0 && hits[0].object.userData.type === 'tnt') {
+                    rmbHoldTime += dt;
+                    document.getElementById('mine-ring').classList.remove('hidden');
+                    if (rmbHoldTime >= 1.0) {
+                        const d = hits[0].object.userData;
+                        primedTNTs.push({ x: d.x, y: d.y, z: d.z, timer: 3.0, mesh: hits[0].object });
+                        showToast('TNT подожжён! Взрыв через 3 сек!');
+                        rmbDown = false; rmbHoldTime = 0;
+                        document.getElementById('mine-ring').classList.add('hidden');
+                    }
+                }
+            }
+
+            for (let i = primedTNTs.length - 1; i >= 0; i--) {
+                const t = primedTNTs[i];
+                t.timer -= dt;
+                if (t.mesh) t.mesh.visible = Math.floor(now * 0.015) % 2 === 0;
+                if (t.timer <= 0) {
+                    SoundFX.boom();
+                    removeBlock(t.x, t.y, t.z);
+                    for (let dx = -2; dx <= 2; dx++) {
+                        for (let dy = -2; dy <= 2; dy++) {
+                            for (let dz = -2; dz <= 2; dz++) {
+                                if (dx === 0 && dy === 0 && dz === 0) continue;
+                                const nx = t.x + dx, ny = t.y + dy, nz = t.z + dz;
+                                const entry = worldBlocks.get(bKey(nx, ny, nz));
+                                if (!entry) continue;
+                                // Цепная детонация соседнего TNT (как в оригинальном Minecraft)
+                                if (entry.type === 'tnt') {
+                                    const alreadyPrimed = primedTNTs.some(pt => pt.x === nx && pt.y === ny && pt.z === nz);
+                                    if (!alreadyPrimed) {
+                                        primedTNTs.push({ x: nx, y: ny, z: nz, timer: 0.55 + Math.random() * 0.3, mesh: entry.mesh });
+                                    }
+                                } else if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && Math.abs(dz) <= 1) {
+                                    removeBlock(nx, ny, nz);
+                                }
+                            }
+                        }
+                    }
+                    const bp = new THREE.Vector3(t.x, t.y, t.z);
+                    if (player.pos.distanceTo(bp) < 4) damagePlayer(18);
+                    for (const m of mobs) if (m.group.position.distanceTo(bp) < 4) damageMob(m, 26);
+                    primedTNTs.splice(i, 1);
+                }
+            }
+
+            // Полёты снарядов паутины
+            for (let i = webProjectiles.length - 1; i >= 0; i--) {
+                const p = webProjectiles[i];
+                p.life -= dt;
+                const nextPos = p.mesh.position.clone().addScaledVector(p.vel, dt);
+                let hit = false;
+
+                if (p.fromMob) {
+                    if (nextPos.distanceTo(new THREE.Vector3(player.pos.x, player.pos.y + 1.0, player.pos.z)) < 0.72) {
+                        damagePlayer(p.damage);
+                        player.webSlowTimer = 3.0;
+                        showToast('Вы замедлены паутиной!');
+                        createLiquidWebEffect(nextPos, new THREE.Vector3(0, 1, 0), null, !!p.leavesPuddle);
+                        hit = true;
+                    }
+                } else {
+                    for (const mob of mobs) {
+                        const mobCenter = mob.group.position.clone().add(new THREE.Vector3(0, 0.9 * mob.scale, 0));
+                        if (nextPos.distanceTo(mobCenter) < 0.72 * mob.scale) {
+                            mob.webSlowTimer = 4.5;
+                            mob.vel.addScaledVector(p.vel.clone().normalize(), 3.2);
+                            damageMob(mob, p.damage || 14);
+                            createLiquidWebEffect(nextPos, new THREE.Vector3(0, 1, 0), mob, false);
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hit && hasSolidBlock(nextPos.x, nextPos.y, nextPos.z)) {
+                    createLiquidWebEffect(nextPos, new THREE.Vector3(0, 1, 0), null, !!p.leavesPuddle);
+                    hit = true;
+                }
+                if (hit || p.life <= 0) {
+                    scene.remove(p.mesh);
+                    webProjectiles.splice(i, 1);
+                } else {
+                    p.mesh.position.copy(nextPos);
+                }
+            }
+
+            // Стекание паутины и лужи
+            for (let i = liquidWebEffects.length - 1; i >= 0; i--) {
+                const eff = liquidWebEffects[i];
+                eff.age += dt;
+                if (eff.isWall) eff.mesh.position.y = eff.baseY - eff.age * 0.14;
+                if (eff.isPuddle && player.pos.distanceTo(eff.mesh.position) < 1.35) {
+                    player.webSlowTimer = Math.max(player.webSlowTimer, 0.6);
+                }
+                eff.mat.opacity = Math.max(0, 1 - eff.age / eff.maxAge) * (eff.isPuddle ? 0.72 : 0.88);
+                if (eff.age >= eff.maxAge) {
+                    if (eff.mob) eff.mob.group.remove(eff.mesh);
+                    else scene.remove(eff.mesh);
+                    liquidWebEffects.splice(i, 1);
+                }
+            }
+
+            // Обновление мобов
+            for (const mob of mobs) {
+                if (mob.webSlowTimer > 0) mob.webSlowTimer -= dt;
+                if (mob.breedCooldown > 0) mob.breedCooldown -= dt;
+                if (mob.inLove) {
+                    mob.loveTimer -= dt;
+                    if (mob.loveTimer <= 0) mob.inLove = false;
+                }
+
+                if (mob === grabbedMob) {
+                    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+                    const dist = 0.42 + (Math.sin(now * 0.0022) * 0.5 + 0.5) * 2.4;
+                    const targetPos = camera.position.clone().addScaledVector(fwd, dist);
+                    targetPos.y -= 1.08;
+                    mob.group.position.copy(targetPos);
+                    mob.group.rotation.y = player.yaw + Math.PI;
+                    mob.vel.set(0, 0, 0);
+                    continue;
+                }
+
+                if (mob.behavior === 'aggressive' && !mob.isBaby) {
+                    const toPlayer = new THREE.Vector3(player.pos.x - mob.group.position.x, 0, player.pos.z - mob.group.position.z);
+                    const distP = toPlayer.length();
+                    mob.yaw = Math.atan2(toPlayer.x, toPlayer.z);
+                    const cfg = BOSS_CONFIG[mob.typeId] || BOSS_CONFIG.anime;
+                    const spd = (mob.isBoss ? cfg.speed : 1.15) * (mob.webSlowTimer > 0 ? 0.35 : 1.0);
+
+                    // Ближняя атака Мамы Пухляша
+                    if (mob.typeId === 'mama_chubby' && mob.meleeCooldown > 0) mob.meleeCooldown -= dt;
+                    if (mob.typeId === 'mama_chubby' && !mob.isBoss && distP < 2.8 && mob.meleeCooldown <= 0) {
+                        mob.meleeCooldown = 1.3;
+                        damagePlayer(12);
+                        const pushDir = toPlayer.clone().normalize();
+                        player.pos.addScaledVector(pushDir, 1.1);
+                        showToast('💥 Мама Пухляша ударила вас!');
+                    }
+
+                    if (mob.typeId === 'demon') {
+                        if (mob.giantTimer > 0) {
+                            mob.giantTimer -= dt;
+                            if (mob.giantTimer <= 0) {
+                                mob.scale = mob.baseScale;
+                                mob.group.scale.setScalar(mob.scale);
+                                if (mob.mobThirdHand) mob.mobThirdHand.scale.set(0.95, 0.95, 1.28);
+                            }
+                        }
+                        if (mob.counterActive) {
+                            mob.counterTimer -= dt;
+                            if (mob.auraRing) mob.auraRing.material.opacity = 0.45 + Math.sin(now * 0.025) * 0.45;
+                            if (mob.counterTimer <= 0) mob.counterActive = false;
+                        } else if (mob.auraRing) {
+                            mob.auraRing.material.opacity = 0.55;
+                        }
+                        mob.dashCooldown -= dt;
+                        if (mob.dashCooldown <= 0 && distP > 4.0) {
+                            mob.dashCooldown = 9.0;
+                            const dDir = toPlayer.clone().normalize();
+                            mob.vel.x = dDir.x * 16;
+                            mob.vel.z = dDir.z * 16;
+                            mob.counterActive = true;
+                            mob.counterTimer = 1.6;
+                            showToast('🔥 Король Тьмы сделал ДЭШ и включил КАУНТЕР!');
+                        }
+                    }
+
+                    if (distP > 4.2) {
+                        toPlayer.normalize();
+                        mob.vel.x = mob.vel.x * 0.65 + toPlayer.x * spd * 0.35;
+                        mob.vel.z = mob.vel.z * 0.65 + toPlayer.z * spd * 0.35;
+                        mob.isMoving = true;
+                    } else {
+                        mob.vel.x *= 0.8; mob.vel.z *= 0.8; mob.isMoving = false;
+                    }
+
+                    mob.shootCooldown -= dt;
+                    if (mob.shootCooldown <= 0) {
+                        if (mob.typeId === 'mama_chubby') {
+                            mob.shootCooldown = 3.6;
+                            if (Math.random() < 0.5) {
+                                spawnMamaLaserAttack(mob, player.pos.clone());
+                                showToast('⚠️ Красный круг! Сейчас ударит лазер из паутины!');
+                            } else {
+                                for (let k = 0; k < 3; k++) spawnFatMeteor(player.pos.clone());
+                                showToast('☄️ Летят жёлтые жировые метеориты!');
+                            }
+                        } else {
+                            mob.shootCooldown = mob.typeId === 'demon' ? 3.2 : 2.2;
+                            if (mob.typeId === 'demon' && mob.giantTimer > 0) {
+                                shootMobLiquidWeb(mob, -0.2);
+                                shootMobLiquidWeb(mob, 0);
+                                shootMobLiquidWeb(mob, 0.2);
+                            } else if (!mob.isBoss && !player.grabbedByMob && distP < 5.5 && Math.random() < 0.25) {
+                                player.grabbedByMob = mob;
+                                player.grabTimer = 5.0;
+                                player.grabPhase = 0;
+                                showToast(`${mob.name} схватил вас! Жмите Space чтобы вырваться!`);
+                            } else {
+                                shootMobLiquidWeb(mob);
+                            }
+                        }
+                    }
+                } else {
+                    mob.walkTimer -= dt;
+                    if (mob.walkTimer <= 0) {
+                        mob.walkTimer = 1.5 + Math.random() * 2;
+                        mob.isMoving = Math.random() < 0.6;
+                        if (mob.isMoving) mob.yaw = Math.random() * Math.PI * 2;
+                    }
+                    const spd = mob.isMoving ? (mob.webSlowTimer > 0 ? 0.5 : 1.4) : 0;
+                    mob.vel.x = Math.sin(mob.yaw) * spd;
+                    mob.vel.z = Math.cos(mob.yaw) * spd;
+                }
+
+                mob.vel.y -= 20 * dt;
+                const boundMin = currentWorld === 'big_arena' ? -13.0 : -7.2;
+                const boundMax = currentWorld === 'big_arena' ? 12.0 : 6.2;
+                mob.group.position.x = Math.max(boundMin, Math.min(boundMax, mob.group.position.x + mob.vel.x * dt));
+                mob.group.position.z = Math.max(boundMin, Math.min(boundMax, mob.group.position.z + mob.vel.z * dt));
+                mob.group.position.y += mob.vel.y * dt;
+                if (mob.group.position.y < 0.52) { mob.group.position.y = 0.52; mob.vel.y = 0; }
+                mob.group.rotation.y = mob.yaw;
+
+                const swing = mob.isMoving ? Math.sin(now * 0.01) * 0.45 : 0;
+                mob.leftLeg.rotation.x = swing;
+                mob.rightLeg.rotation.x = -swing;
+                mob.leftArm.rotation.x = -swing;
+                mob.rightArm.rotation.x = swing;
+            }
+
+            // Скрещивание мобов
+            for (let i = 0; i < mobs.length; i++) {
+                const a = mobs[i];
+                if (!a.inLove) continue;
+                for (let j = i + 1; j < mobs.length; j++) {
+                    const b = mobs[j];
+                    if (!b.inLove) continue;
+                    if (a.group.position.distanceTo(b.group.position) < 2.2) {
+                        a.inLove = b.inLove = false;
+                        a.breedCooldown = b.breedCooldown = 12;
+                        const babyPos = a.group.position.clone().lerp(b.group.position, 0.5);
+                        spawnMob(Math.random() < 0.5 ? a.typeId : b.typeId, babyPos, true, 'peaceful', false);
+                        SoundFX.spawnBaby();
+                        showToast('Появился малыш! 👶');
+                        break;
+                    }
+                }
+            }
+
+            // Синхронизация камеры с позицией и поворотом игрока
+            camera.position.set(player.pos.x, player.pos.y + player.height, player.pos.z);
+            camera.rotation.order = 'YXZ';
+            camera.rotation.set(player.pitch, player.yaw, 0);
+
+            // Отправка своей позиции другим игрокам
+            if (mpConns.size > 0) {
+                mpSendTimer += dt;
+                if (mpSendTimer >= 0.08) {
+                    mpSendTimer = 0;
+                    broadcastMp({ type: 'pos', x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw });
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function() {
+            generateIsland();
+            spawnMob('chubby', new THREE.Vector3(-2.5, 0.52, -1.5), false, 'peaceful', false);
+            spawnMob('anime', new THREE.Vector3(2.5, 0.52, -1.5), false, 'neutral', false);
+            spawnMob('hoodie', new THREE.Vector3(0, 0.52, 1.5), false, 'peaceful', false);
+            updateAmmoHUD();
+            const roomParam = new URLSearchParams(window.location.search).get('room');
+            if (roomParam) setTimeout(() => joinMultiplayerRoom(roomParam), 600);
+            requestAnimationFrame(animate);
+        };
+    </script>
+</body>
+</html>
